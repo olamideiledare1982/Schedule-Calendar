@@ -316,20 +316,13 @@ function buildTrainingEvent(raw, date, codeUpper, studentPairs, descriptionRaw, 
   } else if (EIGHT_HOUR_CODES.has(codeUpper)) {
     endDate = new Date(startDate.getTime() + 8 * 3600 * 1000);
   } else {
-    const explicitEnd = parseExplicitEndTime(descriptionRaw, startDate);
-    if (explicitEnd) {
-      endDate = explicitEnd;
-      result.assumptions.push({
-        date,
-        message: `"${codeUpper}" on ${formatDay(date)} isn't a recognized training code — used the explicit time range in its description ("${descriptionRaw}") instead of a default duration.`,
-      });
-    } else {
-      endDate = new Date(startDate.getTime() + 8 * 3600 * 1000);
-      result.assumptions.push({
-        date,
-        message: `"${codeUpper}" on ${formatDay(date)} isn't a recognized training code — assumed an 8-hour duration.`,
-      });
-    }
+    // Not a code we know. Don't guess a duration — leave it out and flag it.
+    result.unknownRows.push({
+      date,
+      code: codeUpper,
+      text: `${raw.type || '(blank)'} ${raw.start} ${raw.tailText}`.trim(),
+    });
+    return null;
   }
 
   let title = descriptionRaw || codeUpper;
@@ -366,6 +359,16 @@ function buildTrainingEvent(raw, date, codeUpper, studentPairs, descriptionRaw, 
   };
 }
 
+function dateKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+// Remembers which codes appeared on each calendar day (used by the schedule
+// checks and the coverage check).
+function noteDay(result, date, code) {
+  const k = dateKey(date);
+  (result.dayCodes[k] = result.dayCodes[k] || []).push(code);
+}
+
 function interpret(raw, date, result) {
   const { students: studentPairs, description: descriptionRaw } = splitStudentsAndDescription(raw.tailText);
   // The Description column is sometimes the only place the real code shows
@@ -379,7 +382,12 @@ function interpret(raw, date, result) {
   const effectiveCode = raw.type ? raw.type : firstWord(descriptionRaw);
   const codeUpper = effectiveCode.toUpperCase();
 
-  if (SKIP_CODES.has(codeUpper)) return null;
+  noteDay(result, date, codeUpper);
+
+  if (SKIP_CODES.has(codeUpper)) {
+    result.skippedRows.push({ date, code: codeUpper, text: descriptionRaw });
+    return null;
+  }
   // RSV and Project Work rows are checked BEFORE the placeholder-time bail
   // below: a plain RSV day (no assigned work window) is printed with the
   // same "02:31" sentinel start time as RDO/RD1, since it has no real
@@ -394,7 +402,10 @@ function interpret(raw, date, result) {
 
   // Everything else (training codes) needs a real start time; the sentinel
   // means this row has none, so there's nothing to build.
-  if (raw.start === PLACEHOLDER_TIME) return null;
+  if (raw.start === PLACEHOLDER_TIME) {
+    result.skippedRows.push({ date, code: codeUpper, text: descriptionRaw });
+    return null;
+  }
 
   return buildTrainingEvent(raw, date, codeUpper, studentPairs, descriptionRaw, result);
 }
@@ -408,6 +419,10 @@ function parseSchedule(bidPeriodLine, rawEvents) {
     addedEvents: [],
     assumptions: [],
     unparsedLines: [],
+    skippedRows: [],
+    unknownRows: [],
+    dayCodes: {},
+    coverage: { missing: [], lastDate: null },
   };
 
   if (bidPeriodLine) {
@@ -441,12 +456,23 @@ function parseSchedule(bidPeriodLine, rawEvents) {
       if (target) {
         const line = `Trade: previously ${tradeMatch[1].trim()}`;
         target.notes = target.notes ? `${target.notes}\n${line}` : line;
+      } else {
+        result.skippedRows.push({ date: resolved.date, code: 'TRADE', text: raw.tailText.trim() });
       }
       continue;
     }
 
     const event = interpret(raw, resolved.date, result);
     if (event) result.addedEvents.push(event);
+  }
+
+  // Coverage: every day of the bid period should have at least one row.
+  if (result.bidPeriodStart && result.bidPeriodEnd) {
+    const rowDates = Object.keys(result.dayCodes);
+    for (let d = new Date(result.bidPeriodStart); d <= result.bidPeriodEnd; d = addDays(d, 1)) {
+      if (!result.dayCodes[dateKey(d)]) result.coverage.missing.push(new Date(d));
+    }
+    result.coverage.lastDate = rowDates.length ? rowDates.sort().pop() : null;
   }
 
   return result;

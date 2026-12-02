@@ -1,4 +1,4 @@
-/* global pdfjsLib, extractFromPdf, parseSchedule, setInstructorEmployeeId, buildIcs, fullUid */
+/* global pdfjsLib, extractFromPdf, parseSchedule, setInstructorEmployeeId, buildIcs, fullUid, runScheduleChecks */
 
 const SETTINGS_KEY = 'ua-schedule-importer-settings-v1';
 const HISTORY_KEY = 'ua-schedule-history-v1';
@@ -91,14 +91,54 @@ function bidPeriodKey(result) {
  * off the schedule, with nothing to clean up by hand. Also updates the
  * stored history to this parse's events, ready for the next comparison.
  */
+function eventHash(ev) {
+  return JSON.stringify([
+    ev.title, ev.isAllDay,
+    ev.startDate ? ev.startDate.getTime() : null,
+    ev.endDate ? ev.endDate.getTime() : null,
+    ev.location || '', ev.notes || '',
+  ]);
+}
+
+/**
+ * Compares this parse against the last schedule DOWNLOADED for the same bid
+ * period. Anything in that last download that isn't in this parse is queued
+ * as a STATUS:CANCELLED entry. Each event also gets a SEQUENCE: unchanged
+ * events keep theirs, changed events go up by one, and an event that comes
+ * back after being cancelled goes above its cancellation — calendar apps
+ * ignore an update whose SEQUENCE isn't higher.
+ *
+ * Nothing is saved here. History is only committed when the file is
+ * downloaded (commit()), so reading the same PDF twice before downloading
+ * can't erase the cancellations.
+ */
 function diffAgainstHistory(result, stationSuffix) {
   const key = bidPeriodKey(result);
-  if (!key) return [];
+  if (!key) {
+    result.addedEvents.forEach((ev) => { ev.sequence = 0; });
+    return { cancelled: [], commit: () => {}, changes: { firstImport: true, added: [], changed: [], removed: [] } };
+  }
   const historyKey = `${stationSuffix}::${key}`;
+  const cxKey = `${historyKey}::cancelled`;
   const history = loadHistory();
   const previousEntries = history[historyKey] || [];
+  const cancelledSeq = history[cxKey] || {};
+  const prevByUid = new Map(previousEntries.map((e) => [e.uid, e]));
 
-  const currentUids = new Set(result.addedEvents.map((ev) => fullUid(ev, stationSuffix)));
+  const currentUids = new Set();
+  for (const ev of result.addedEvents) {
+    const uid = fullUid(ev, stationSuffix);
+    currentUids.add(uid);
+    const hash = eventHash(ev);
+    const prev = prevByUid.get(uid);
+    let seq = 0;
+    if (prev) seq = (prev.sequence || 0) + (prev.hash === hash ? 0 : 1);
+    if (cancelledSeq[uid] !== undefined) seq = Math.max(seq, cancelledSeq[uid] + 1);
+    ev.sequence = seq;
+    ev._hash = hash;
+    ev._uid = uid;
+  }
+
   const removed = previousEntries.filter((entry) => !currentUids.has(entry.uid));
   const cancelledDescriptors = removed.map((entry) => ({
     uid: entry.uid,
@@ -110,18 +150,33 @@ function diffAgainstHistory(result, stationSuffix) {
     sequence: (entry.sequence || 0) + 1,
   }));
 
-  history[historyKey] = result.addedEvents.map((ev) => ({
-    uid: fullUid(ev, stationSuffix),
-    title: ev.title,
-    isAllDay: ev.isAllDay,
-    date: ev.date.getTime(),
-    startDate: ev.startDate ? ev.startDate.getTime() : null,
-    endDate: ev.endDate ? ev.endDate.getTime() : null,
-    sequence: 0,
-  }));
-  saveHistory(history);
+  const changes = {
+    firstImport: previousEntries.length === 0,
+    added: result.addedEvents.filter((ev) => !prevByUid.has(ev._uid)),
+    changed: result.addedEvents.filter((ev) => prevByUid.has(ev._uid) && prevByUid.get(ev._uid).hash !== ev._hash),
+    removed: cancelledDescriptors,
+  };
 
-  return cancelledDescriptors;
+  const commit = () => {
+    const h = loadHistory();
+    const newCancelled = { ...(h[cxKey] || {}) };
+    for (const c of cancelledDescriptors) newCancelled[c.uid] = c.sequence;
+    for (const uid of currentUids) delete newCancelled[uid];
+    h[historyKey] = result.addedEvents.map((ev) => ({
+      uid: ev._uid,
+      title: ev.title,
+      isAllDay: ev.isAllDay,
+      date: ev.date.getTime(),
+      startDate: ev.startDate ? ev.startDate.getTime() : null,
+      endDate: ev.endDate ? ev.endDate.getTime() : null,
+      sequence: ev.sequence,
+      hash: ev._hash,
+    }));
+    h[cxKey] = newCancelled;
+    saveHistory(h);
+  };
+
+  return { cancelled: cancelledDescriptors, commit, changes };
 }
 
 async function handleFile(file) {
@@ -134,7 +189,7 @@ async function handleFile(file) {
     const buf = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
     setStatus('Extracting table rows...');
-    const { bidPeriodLine, events: rawEvents } = await extractFromPdf(pdf);
+    const { bidPeriodLine, lastName, events: rawEvents } = await extractFromPdf(pdf);
 
     if (!rawEvents.length) {
       setStatus('No recognizable schedule rows were found in this PDF.', true);
@@ -143,7 +198,12 @@ async function handleFile(file) {
 
     setStatus('Parsing schedule rules...');
     const result = parseSchedule(bidPeriodLine, rawEvents);
-    result.cancelledDescriptors = diffAgainstHistory(result, settings.stationSuffix);
+    const diff = diffAgainstHistory(result, settings.stationSuffix);
+    result.cancelledDescriptors = diff.cancelled;
+    result.commitHistory = diff.commit;
+    result.changes = diff.changes;
+    result.lastName = lastName;
+    result.checks = runScheduleChecks(result);
     lastResult = result;
     renderResult(result, rawEvents);
     const cancelNote = result.cancelledDescriptors.length
@@ -167,6 +227,8 @@ function renderResult(result, rawEvents) {
     ? `  •  ${result.cancelledDescriptors.length} removed event(s) to cancel`
     : '';
   el.summary.textContent = `Bid period: ${bidRange}  •  ${result.addedEvents.length} event(s) to import  •  ${result.unparsedLines.length} row(s) skipped/unparsed${cancelSummary}`;
+
+  renderExtras(result);
 
   el.eventList.innerHTML = '';
   for (const ev of result.addedEvents) {
@@ -213,6 +275,75 @@ function renderResult(result, rawEvents) {
   }
 }
 
+function fillList(sectionId, listId, lines) {
+  const ul = document.getElementById(listId);
+  ul.innerHTML = '';
+  for (const line of lines) {
+    const li = document.createElement('li');
+    li.textContent = line;
+    ul.appendChild(li);
+  }
+  document.getElementById(sectionId).hidden = lines.length === 0;
+}
+
+function shortDate(d) { return `${d.getMonth() + 1}/${d.getDate()}`; }
+function shortTime(d) { return `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`; }
+function describeEvent(ev) {
+  const when = ev.isAllDay ? 'all day' : `${shortTime(ev.startDate)}–${shortTime(ev.endDate)}`;
+  return `${shortDate(ev.date)} ${ev.title} (${when})`;
+}
+
+function renderExtras(result) {
+  // Needs attention: unknown codes, missing days, unparsed rows
+  const attention = [];
+  for (const u of result.unknownRows) {
+    attention.push(`${shortDate(u.date)}: unrecognized code "${u.code}" — left OUT of the calendar. Row: ${u.text}. Tell me what it is.`);
+  }
+  if (result.coverage.missing.length) {
+    attention.push(`No schedule row found for ${result.coverage.missing.length} day(s) in the bid period: ${result.coverage.missing.map(shortDate).join(', ')}. The PDF may be cut off — check that it prints every page.`);
+  }
+  for (const line of result.unparsedLines) attention.push(line);
+  fillList('attentionSection', 'attention', attention);
+
+  // Changes since the last download
+  const ch = result.changes;
+  const changeLines = [];
+  if (ch) {
+    if (ch.firstImport) {
+      changeLines.push('No earlier download for this bid period on this device, so every event is new.');
+    } else if (!ch.added.length && !ch.changed.length && !ch.removed.length) {
+      changeLines.push('Nothing changed since the last download.');
+    } else {
+      for (const ev of ch.added) changeLines.push(`Added: ${describeEvent(ev)}`);
+      for (const ev of ch.changed) changeLines.push(`Changed: ${describeEvent(ev)}`);
+      for (const d of ch.removed) {
+        const when = d.isAllDay ? 'all day' : `${shortTime(d.startDate)}–${shortTime(d.endDate)}`;
+        changeLines.push(`Removed: ${shortDate(d.date)} ${d.title} (${when})`);
+      }
+    }
+  }
+  fillList('changesSection', 'changes', changeLines);
+
+  // Schedule checks
+  const checks = result.checks || { info: [], warnings: [] };
+  const checkLines = [...checks.warnings.map((w) => `⚠ ${w}`), ...checks.info];
+  if (checkLines.length) checkLines.push('These checks are advisory: they cannot see proration, overtime, waivers or concurrence, and they come from the UPA 23.3 text.');
+  fillList('checksSection', 'checks', checkLines);
+
+  // Left out of the calendar
+  const byCode = new Map();
+  for (const sk of result.skippedRows) {
+    if (!byCode.has(sk.code)) byCode.set(sk.code, []);
+    byCode.get(sk.code).push(sk.date);
+  }
+  const skippedLines = [];
+  for (const [code, dates] of byCode) {
+    const listDates = (code === 'RDO' || code === 'RD1') ? '' : `: ${dates.map(shortDate).join(', ')}`;
+    skippedLines.push(`${code} × ${dates.length}${listDates}`);
+  }
+  fillList('skippedSection', 'skipped', skippedLines);
+}
+
 function escapeHtml(s) {
   const d = document.createElement('div');
   d.textContent = s;
@@ -232,12 +363,21 @@ el.downloadBtn.addEventListener('click', () => {
     stationSuffix: settings.stationSuffix,
     cancelledDescriptors: lastResult.cancelledDescriptors || [],
   });
+  if (lastResult.commitHistory) lastResult.commitHistory();
   const blob = new Blob([ics], { type: 'text/calendar' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   const stamp = new Date().toISOString().slice(0, 10);
-  a.download = `ua-schedule-${stamp}.ics`;
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const end = lastResult.bidPeriodEnd;
+  if (lastResult.lastName && end) {
+    // Bid month = the month the bid period ends in (e.g. 11/30–12/29 is December).
+    const safeName = lastResult.lastName.replace(/[^A-Za-z0-9-]/g, '');
+    a.download = `${safeName}_${months[end.getMonth()]}${end.getFullYear()}.ics`;
+  } else {
+    a.download = `ua-schedule-${stamp}.ics`;
+  }
   document.body.appendChild(a);
   a.click();
   a.remove();

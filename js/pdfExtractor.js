@@ -67,6 +67,7 @@ function pageItemsToLines(textContent) {
  */
 async function extractFromPdf(pdfjsDoc) {
   let bidPeriodLine = null;
+  let lastName = null;
   const allTexts = [];
 
   for (let pageNum = 1; pageNum <= pdfjsDoc.numPages; pageNum++) {
@@ -81,6 +82,12 @@ async function extractFromPdf(pdfjsDoc) {
         const newlineIdx = tail.indexOf('\n');
         bidPeriodLine = newlineIdx !== -1 ? tail.slice(0, newlineIdx) : tail;
       }
+    }
+
+    if (lastName === null) {
+      const header = textContent.items.map(i => i.str).join(' ');
+      const nm = /U\d{6}\s*-\s*([A-Za-z'.\- ]+?)\s*,/.exec(header);
+      if (nm) lastName = nm[1].trim();
     }
 
     const texts = pageItemsToLines(textContent);
@@ -98,9 +105,9 @@ async function extractFromPdf(pdfjsDoc) {
     }
   }
 
-  if (allTexts.length === 0) return { bidPeriodLine, events: [] };
+  if (allTexts.length === 0) return { bidPeriodLine, lastName, events: [] };
 
-  return { bidPeriodLine, events: reconstructRows(allTexts) };
+  return { bidPeriodLine, lastName, events: reconstructRows(allTexts) };
 }
 
 /**

@@ -64,7 +64,12 @@
     background: transparent; color: var(--text); font-size: 0.95rem;
   }
   h2 { font-size: 1rem; margin: 0 0 10px; }
-  #results[hidden], #assumptionsSection[hidden], #unparsedSection[hidden], #debugSection[hidden] { display: none; }
+  #results[hidden], #assumptionsSection[hidden], #unparsedSection[hidden], #debugSection[hidden],
+  #attentionSection[hidden], #checksSection[hidden], #changesSection[hidden], #skippedSection[hidden] { display: none; }
+  #attentionSection { border: 1px solid #c0392b; border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+  #attention li { color: #c0392b; }
+  #attention li, #checks li, #changes li, #skipped li { font-size: 0.85rem; margin-bottom: 6px; }
+  #checks li, #changes li, #skipped li { color: var(--muted); }
   #summary { font-size: 0.9rem; margin-bottom: 10px; color: var(--muted); }
   ul { padding-left: 18px; margin: 0; }
   #eventList { list-style: none; padding: 0; margin: 0; }
@@ -102,7 +107,28 @@
   <div id="results" class="card" hidden>
     <h2>Parsed schedule</h2>
     <div id="summary"></div>
+    <div id="attentionSection" hidden>
+      <h2>Needs your attention</h2>
+      <ul id="attention"></ul>
+    </div>
+
+    <div id="changesSection" hidden style="margin-bottom:14px;">
+      <h2>Changes since last download</h2>
+      <ul id="changes"></ul>
+    </div>
+
+    <h2>Calendar events</h2>
     <ul id="eventList"></ul>
+
+    <div id="checksSection" hidden style="margin-top:14px;">
+      <h2>Schedule checks (advisory)</h2>
+      <ul id="checks"></ul>
+    </div>
+
+    <div id="skippedSection" hidden style="margin-top:14px;">
+      <h2>Left out of the calendar</h2>
+      <ul id="skipped"></ul>
+    </div>
 
     <div id="assumptionsSection" hidden style="margin-top:14px;">
       <h2>Assumptions made</h2>
@@ -151,6 +177,7 @@
   <script src="./js/pdfExtractor.js"></script>
   <script src="./js/scheduleParser.js"></script>
   <script src="./js/ics.js"></script>
+  <script src="./js/checks.js"></script>
   <script>
     // app.js references window.pdfjsLib; wait for the module script above to
     // set it (module scripts execute after classic scripts, and are async,

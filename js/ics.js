@@ -172,7 +172,7 @@ function buildIcs(events, { calendarName = 'UA Schedule', stationSuffix = 'DEN',
   lines.push(`X-WR-CALNAME:${escapeText(calendarName)}`);
 
   for (const event of events) {
-    lines.push(buildVEvent(event, { stationSuffix, sequence: 0, nowStamp }));
+    lines.push(buildVEvent(event, { stationSuffix, sequence: event.sequence || 0, nowStamp }));
   }
   for (const descriptor of cancelledDescriptors) {
     lines.push(buildCancelVEvent(descriptor, nowStamp));
