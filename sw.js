@@ -5,11 +5,13 @@
 // manifest's display:standalone and index.html's navigator.storage.persist()
 // call — Safari only exempts installed, persistently-stored PWAs from the
 // 7-day Intelligent Tracking Prevention data cap.
-const CACHE_NAME = 'ua-schedule-importer-v5';
+const CACHE_NAME = 'ua-schedule-importer-v6';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
+  './css/planner.css',
+  './js/planner.js',
   './js/pdfExtractor.js',
   './js/scheduleParser.js',
   './js/ics.js',
