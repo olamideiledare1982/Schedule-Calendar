@@ -10,7 +10,8 @@
 
   var BUF = 5;                 // carry-over days shown before and after the bid month
   var MAX_CELLS = 49;          // 7 week rows
-  var BASE_DAYS_OFF = 13;      // UPA 23-D-2-a; fly days are added on top
+  var BASE_DAYS_OFF = 13;      // UPA 23-D-2-a minimum; fly days are added on top
+  var MAX_BASE_DAYS_OFF = 31;  // the planner lets you raise your days off up to this
   var MAX_WORK_RUN = 6;        // UPA 23-D-3
   var MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var LABEL = { w: 'Work', o: 'Off', h: 'HO' };
@@ -54,24 +55,43 @@
   }
 
   // Tap cycle: unmarked -> Work -> Off -> HO -> unmarked. Carry-over days skip
-  // HO unless the date is a holiday.
-  function nextMark(current, cell) {
+  // HO unless the date is a holiday. A day that is only showing as Work because
+  // of the auto-fill (implied) goes straight to Off on the first tap.
+  function nextMark(current, cell, implied) {
     var allowHo = cell.inMonth || isHoliday(cell.date);
-    if (current === undefined || current === null) return 'w';
+    if (current === undefined || current === null) return implied ? 'o' : 'w';
     return (allowHo ? NEXT_HO : NEXT_NOHO)[current] || null;
   }
 
   // Counts cover the bid month only. Work runs also use the carry-over days so
   // a run that crosses the edge of the month is still caught.
-  function summarize(grid, marks, flyDays) {
+  // Days off you can bid: 13 or more, up to 31. Anything else falls back into range.
+  function clampBase(v) {
+    var n = Math.round(+v);
+    if (!isFinite(n)) return BASE_DAYS_OFF;
+    return Math.min(MAX_BASE_DAYS_OFF, Math.max(BASE_DAYS_OFF, n));
+  }
+
+  // autoWork (default true): once the Off days you have marked reach the goal,
+  // the unmarked days inside the bid month count as Work. They are not stored as
+  // marks, so removing an Off day brings them back to unmarked.
+  function summarize(grid, marks, flyDays, baseDays, autoWork) {
     var fly = Math.max(0, Math.round(+flyDays || 0));
-    var goal = BASE_DAYS_OFF + fly;
+    var base = clampBase(baseDays === undefined ? BASE_DAYS_OFF : baseDays);
+    var goal = base + fly;
     var off = 0, ho = 0, work = 0, unmarked = 0, inMonthDays = 0;
+    grid.cells.forEach(function (c) {
+      if (c.inMonth && marks[key(c.date)] === 'o') off++;
+    });
+    var autoOn = autoWork === undefined ? true : !!autoWork;
+    var autoFilled = autoOn && off >= goal;
+    var implied = {};
     grid.cells.forEach(function (c) {
       if (!c.inMonth) return;
       inMonthDays++;
-      var m = marks[key(c.date)];
-      if (m === 'w') work++; else if (m === 'o') off++; else if (m === 'h') ho++; else unmarked++;
+      var k = key(c.date), m = marks[k];
+      if (!m && autoFilled) { implied[k] = true; m = 'w'; }
+      if (m === 'w') work++; else if (m === 'h') ho++; else if (m !== 'o') unmarked++;
     });
     var runs = [], run = [], longest = 0, flagged = {};
     function endRun() {
@@ -83,7 +103,8 @@
       run = [];
     }
     grid.cells.filter(function (c) { return c.editable; }).forEach(function (c) {
-      if (marks[key(c.date)] === 'w') run.push(c); else endRun();
+      var k = key(c.date);
+      if (marks[k] === 'w' || implied[k]) run.push(c); else endRun();
     });
     endRun();
     var notes = runs.map(function (r) {
@@ -98,9 +119,9 @@
         '. The contract minimum is 13 per bid period (UPA 23-D-2-a).');
     }
     return {
-      fly: fly, goal: goal, off: off, ho: ho, work: work, unmarked: unmarked,
+      fly: fly, base: base, goal: goal, off: off, ho: ho, work: work, unmarked: unmarked,
       inMonthDays: inMonthDays, needed: Math.max(0, goal - off), totalWithHo: off + ho,
-      longestRun: longest, flaggedRun: flagged, notes: notes
+      longestRun: longest, flaggedRun: flagged, notes: notes, implied: implied, autoFilled: autoFilled
     };
   }
 
@@ -188,7 +209,7 @@
 
   var PlannerLogic = {
     BUF: BUF, parseDate: parseDate, key: key, label: label, addDays: addDays,
-    isHoliday: isHoliday, buildGrid: buildGrid, nextMark: nextMark, summarize: summarize,
+    isHoliday: isHoliday, buildGrid: buildGrid, nextMark: nextMark, summarize: summarize, clampBase: clampBase,
     marksFromDayCodes: marksFromDayCodes, importFillTargets: importFillTargets,
     bidWindows: bidWindows, saveImported: saveImported,
     LABEL: LABEL, ARIA: ARIA, MN: MN
@@ -200,7 +221,7 @@
   if (typeof document === 'undefined') return;
 
   var STORE_KEY = 'ua-bid-planner-v1';
-  var DEFAULTS = { start: '2026-11-30', end: '2026-12-29', fly: 3, marks: {} };
+  var DEFAULTS = { start: '2026-11-30', end: '2026-12-29', fly: 3, base: 13, auto: true, marks: {} };
   var model = loadModel();
 
   function loadModel() {
@@ -211,11 +232,13 @@
           start: typeof raw.start === 'string' ? raw.start : DEFAULTS.start,
           end: typeof raw.end === 'string' ? raw.end : DEFAULTS.end,
           fly: isFinite(+raw.fly) ? Math.max(0, Math.round(+raw.fly)) : DEFAULTS.fly,
+          base: clampBase(raw.base === undefined ? DEFAULTS.base : raw.base),
+          auto: raw.auto === undefined ? DEFAULTS.auto : !!raw.auto,
           marks: raw.marks && typeof raw.marks === 'object' ? raw.marks : {}
         };
       }
     } catch (e) { /* storage unavailable or corrupt: start fresh */ }
-    return { start: DEFAULTS.start, end: DEFAULTS.end, fly: DEFAULTS.fly, marks: {} };
+    return { start: DEFAULTS.start, end: DEFAULTS.end, fly: DEFAULTS.fly, base: DEFAULTS.base, auto: DEFAULTS.auto, marks: {} };
   }
   function saveModel() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(model)); } catch (e) { /* ignore */ }
@@ -329,7 +352,7 @@
     gridEl.innerHTML = '';
     $('plErr').textContent = grid.error || '';
     if (grid.error) { $('plPeriod').textContent = ''; renderExtras(grid); return; }
-    var s = summarize(grid, model.marks, model.fly);
+    var s = summarize(grid, model.marks, model.fly, model.base, model.auto);
 
     grid.cells.forEach(function (c) {
       var k = key(c.date), mark = model.marks[k];
@@ -339,21 +362,22 @@
       if (!c.inMonth) cls += ' out';
       if (!c.editable) cls += ' inert';
       else if (mark) cls += ' ' + mark;
+      else if (c.inMonth && s.implied[k]) cls += ' w auto';
       if (c.editable && s.flaggedRun[k]) cls += ' run';
       b.className = cls;
       var isStart = c.date.getTime() === grid.start.getTime();
       var mon = (c.date.getDate() === 1 || isStart) ? MN[c.date.getMonth()] : '';
-      var mk = (c.editable && mark) ? LABEL[mark] : '';
+      var mk = (c.editable && mark) ? LABEL[mark] : ((c.inMonth && s.implied[k]) ? 'Work' : '');
       var sub = (mon && mk) ? mon + ' ' + mk : (mon || mk);
       b.innerHTML = (c.inMonth ? '' : HATCH) +
         '<span class="pl-tx"><span>' + c.date.getDate() + '</span><small>' + sub + '</small></span>' +
         (isHoliday(c.date) ? '<span class="pl-hol"></span>' : '');
       b.setAttribute('aria-label', label(c.date) + (c.inMonth ? '' : ' carry-over') +
-        (!c.editable ? ' not editable' : (mark ? ARIA[mark] : ' unmarked')));
+        (!c.editable ? ' not editable' : (mark ? ARIA[mark] : ((c.inMonth && s.implied[k]) ? ' work, filled in automatically' : ' unmarked'))));
       if (c.editable) {
         b.addEventListener('click', function () {
           commit(function () {
-            var n = nextMark(model.marks[k], c);
+            var n = nextMark(model.marks[k], c, !!(c.inMonth && s.implied[k]));
             if (n) model.marks[k] = n; else delete model.marks[k];
           });
         });
@@ -363,7 +387,7 @@
 
     $('plPeriod').textContent = 'Bid month: ' + label(grid.start) + ' to ' + label(grid.end) +
       ' (' + s.inMonthDays + ' days), plus 5 days before and after';
-    $('plGoalLabel').textContent = 'Goal (13 + ' + s.fly + ' fly)';
+    $('plGoalLabel').textContent = 'Goal (' + s.base + ' + ' + s.fly + ' fly)';
     $('plGoal').textContent = s.goal;
     $('plOff').textContent = s.off;
     $('plNeed').textContent = s.needed;
@@ -388,9 +412,16 @@
     $('plStart').value = model.start;
     $('plEnd').value = model.end;
     $('plFly').value = model.fly;
+    $('plBase').value = model.base;
+    $('plAuto').checked = model.auto;
+    $('plAuto').addEventListener('change', function () { model.auto = $('plAuto').checked; saveModel(); render(); });
     function onDates() { model.start = $('plStart').value; model.end = $('plEnd').value; impMessage = ''; saveModel(); render(); }
     $('plStart').addEventListener('change', onDates);
     $('plEnd').addEventListener('change', onDates);
+    $('plBase').addEventListener('input', function () {
+      model.base = clampBase($('plBase').value); saveModel(); render();
+    });
+    $('plBase').addEventListener('change', function () { $('plBase').value = model.base; });
     $('plFly').addEventListener('input', function () {
       model.fly = Math.max(0, Math.round(+$('plFly').value || 0)); saveModel(); render();
     });

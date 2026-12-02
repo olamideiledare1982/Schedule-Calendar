@@ -92,3 +92,8 @@
 .pl-deadlines { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 0.88rem; }
 .pl-dl-title { font-weight: 600; margin-bottom: 4px; }
 .pl-deadlines .pl-hint { margin-top: 6px; }
+
+.pl-check { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: var(--text); margin: 4px 0 6px; }
+.pl-check input { width: auto; margin: 0; }
+.pl-c.w.auto { border-style: dashed; opacity: 0.8; }
+.pl-swatch.auto { background: var(--pl-work-bg); border: 1px dashed var(--pl-work-line); }

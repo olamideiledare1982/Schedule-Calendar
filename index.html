@@ -183,7 +183,8 @@
       <div class="pl-controls">
         <div class="pl-field"><label for="plStart">Bid month starts</label><input type="date" id="plStart"></div>
         <div class="pl-field"><label for="plEnd">Bid month ends</label><input type="date" id="plEnd"></div>
-        <div class="pl-field"><label for="plFly">Fly days (added to the 13)</label><input type="number" id="plFly" min="0" max="31" step="1"></div>
+        <div class="pl-field"><label for="plBase">Days off (13 to 31)</label><input type="number" id="plBase" min="13" max="31" step="1"></div>
+        <div class="pl-field"><label for="plFly">Fly days (added on top)</label><input type="number" id="plFly" min="0" max="31" step="1"></div>
         <button class="pl-btn" id="plFill" type="button">Fill unmarked as work</button>
         <button class="pl-btn" id="plClear" type="button">Clear</button>
         <button class="pl-btn" id="plUndo" type="button" disabled>Undo</button>
@@ -194,6 +195,7 @@
         <input type="file" id="plImpFile" accept="application/pdf">
         <div id="plImpNote" class="pl-hint"></div>
       </div>
+      <label class="pl-check"><input type="checkbox" id="plAuto"> Fill the rest as Work once my days off are met</label>
       <div id="plErr" class="pl-err"></div>
       <div id="plPeriod" class="pl-period"></div>
       <p class="pl-hint">Tap a day to cycle: Work, Off, HO, then unmarked. The 5 days before and after (diagonal lines) cycle Work, Off, then unmarked, with HO added on holiday dates. They are not counted in the totals.</p>
@@ -204,6 +206,7 @@
         <span><i class="pl-swatch o"></i>Day off (includes fly days)</span>
         <span><i class="pl-swatch h"></i>HO (holiday off)</span>
         <span><i class="pl-swatch dot"></i>Holiday date</span>
+        <span><i class="pl-swatch auto"></i>Work filled in automatically</span>
         <span><i class="pl-swatch run"></i>Work run over 6 days</span>
         <span><i class="pl-swatch hatch"></i>Diagonal lines: carry-over, not counted</span>
       </div>
@@ -224,7 +227,7 @@
         <div id="plDlGrp"></div>
         <div class="pl-hint">From the contract (UPA 23-D-4): bidding opens no later than 0001 local on the first day and closes at 1600 local on the last. The IE PBS newsletter has the exact dates and times.</div>
       </div>
-      <p class="pl-foot">The goal is your 13 days off plus your fly days, all marked as Off. HO days are not part of it. Carry-over marks only help the 6-day work-run check. This is a plan of when you want to work and which days you want off. It can't see seniority or what other bidders ask for, so it doesn't predict what you'll be awarded.</p>
+      <p class="pl-foot">The goal is your days off (13 or more, up to 31) plus your fly days, all marked as Off. HO days are not part of it. Carry-over marks only help the 6-day work-run check. This is a plan of when you want to work and which days you want off. It can't see seniority or what other bidders ask for, so it doesn't predict what you'll be awarded.</p>
     </div>
   </div>
 
