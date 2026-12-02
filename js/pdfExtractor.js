@@ -119,7 +119,6 @@ function reconstructRows(allTexts) {
   if (anchors.length === 0) return [];
 
   const events = [];
-  let pendingDateIndices = [];
   let mostRecentDate = '';
 
   anchors.forEach((anchor, n) => {
@@ -172,12 +171,10 @@ function reconstructRows(allTexts) {
 
     if (dateValue) {
       mostRecentDate = dateValue;
-      for (const idx of pendingDateIndices) events[idx].date = mostRecentDate;
-      pendingDateIndices = [];
       newEvent.date = mostRecentDate;
     } else {
+      // A row with a blank Date cell belongs to the date printed ABOVE it.
       newEvent.date = mostRecentDate;
-      pendingDateIndices.push(events.length);
     }
 
     events.push(newEvent);

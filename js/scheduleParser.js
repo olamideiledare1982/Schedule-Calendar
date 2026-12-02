@@ -23,12 +23,16 @@ function setInstructorEmployeeId(id) {
 // on that day (report time + "FS-Flying, Trip ####" description) — it is not
 // duty and the day underneath it is still a plain day off, so it's skipped
 // exactly like RDO itself (confirmed with the user: these should be ignored).
-const SKIP_CODES = new Set(['RDO', 'RD1', 'VDO', 'SD1', 'VACATION', 'FLIGHT']);
+const SKIP_CODES = new Set(['RDO', 'RD1', 'VDO', 'SD1', 'HO', 'HOL', 'LCN', 'VACATION', 'FLIGHT']);
 const RESERVE_CODE = 'RSV';
 const PROJECT_WORK_CODE = 'PW';
 
 const SIX_HOUR_CODES = new Set(['FFS', 'FTDB', 'CQMV', 'CQT', 'CQTL', 'LDRQ', 'QPV', 'QMV', 'ROE']);
-const EIGHT_HOUR_CODES = new Set(['ST', 'ACADEMIC', 'PPD', 'EDT', 'OT']);
+const EIGHT_HOUR_CODES = new Set(['ST', 'PPD', 'EDT', 'OT']);
+// Academic lessons are never longer than 6 hours. A shorter explicit
+// "HHMM-HHMM" window in the description is honored; a longer one is capped.
+const ACADEMIC_CODES = new Set(['ACADEMIC', 'ACADEMICS']);
+const ACADEMIC_MAX_HOURS = 6;
 
 const PLACEHOLDER_TIME = '02:31';
 
@@ -162,6 +166,12 @@ function firstWord(s) {
  * parens, spaces stripped from device only (never from the room code).
  */
 function parseLocation(simLoc, date) {
+  // Classroom form "DENA228(Max12)/Denver,CO": A228 is the briefing room and
+  // "Max12" is its capacity (12 people), not a room name.
+  const classroom = /^DEN([A-Za-z]\d{3})\(Max(\d+)\)/i.exec(simLoc.trim());
+  if (classroom) {
+    return { location: classroom[1].toUpperCase(), assumption: null, capacity: parseInt(classroom[2], 10) };
+  }
   const openParen = simLoc.indexOf('(');
   const closeParen = simLoc.indexOf(')');
   if (openParen === -1 || closeParen === -1 || openParen >= closeParen) {
@@ -177,7 +187,7 @@ function parseLocation(simLoc, date) {
   if (!/^[A-Za-z0-9]+$/.test(room)) return { location: null, assumption: null };
 
   let assumption = null;
-  if (!room.toUpperCase().startsWith('BRF')) {
+  if (/^[A-Za-z]\d{3}$/.test(room)) {
     assumption = {
       date,
       message: `Briefing room "${room}" on ${formatDay(date)} didn't start with "Brf" — prefixed it automatically.`,
@@ -228,43 +238,48 @@ function parseExplicitEndTime(description, startDate) {
  * the explicit window as the real start/end and title.
  */
 function buildReserveEvent(date, sourceLine) {
-  const match = EXPLICIT_TIME_RANGE_RE.exec(sourceLine);
-  if (match) {
-    const startHour = parseInt(match[1], 10);
-    const startMinute = parseInt(match[2], 10);
-    const endHour = parseInt(match[3], 10);
-    const endMinute = parseInt(match[4], 10);
-    if (startHour < 24 && startMinute < 60 && endHour < 24 && endMinute < 60) {
-      const start = setHourMinute(date, startHour, startMinute);
-      let end = setHourMinute(date, endHour, endMinute);
+  // Reserve is always an all-day "Reserve" event. If the row printed an
+  // assigned window (e.g. "XS No-Flex 0800-1430") it is kept in the notes.
+  const hasWindow = EXPLICIT_TIME_RANGE_RE.test(sourceLine);
+  return {
+    category: { kind: 'reserve' },
+    date, title: 'Reserve', isAllDay: true,
+    startDate: null, endDate: null,
+    location: null, notes: hasWindow ? sourceLine.trim().replace(/\s+/g, ' ') : null,
+    alarms: [], sourceLine,
+  };
+}
+
+// XS = canceled reserve (UPA 23-D-6-b). The row prints a placeholder start
+// (02:30) and the real standby window in the Description, e.g.
+// "XS NO FLEX 0800-1430". Shown as a timed event over that window. If no
+// window is printed, fall back to an all-day Reserve and flag it.
+function buildXsEvent(date, sourceLine, result) {
+  const m = EXPLICIT_TIME_RANGE_RE.exec(sourceLine);
+  if (m) {
+    const sh = parseInt(m[1], 10), sm = parseInt(m[2], 10);
+    const eh = parseInt(m[3], 10), em = parseInt(m[4], 10);
+    if (sh < 24 && sm < 60 && eh < 24 && em < 60) {
+      const start = setHourMinute(date, sh, sm);
+      let end = setHourMinute(date, eh, em);
       if (end <= start) end = addDays(end, 1);
-
-      // Title is the description with the raw "HHMM-HHMM" digits stripped
-      // out (the times are now on the event itself), e.g.
-      // "XS No-Flex 0800-1430" -> "XS No-Flex".
-      const title = sourceLine.replace(EXPLICIT_TIME_RANGE_RE, '').trim().replace(/\s+/g, ' ') || 'Reserve (assigned)';
-
+      const title = sourceLine.replace(EXPLICIT_TIME_RANGE_RE, '').trim().replace(/\s+/g, ' ') || 'XS';
       const nightBefore = addDays(startOfDay(date), -1);
-      const alarm1 = setHourMinute(nightBefore, 20, 0);
-      const alarm2 = new Date(start.getTime() - 2 * 3600 * 1000);
-
       return {
-        category: { kind: 'reserve' },
+        category: { kind: 'training', code: 'XS' },
         date, title, isAllDay: false,
         startDate: start, endDate: end,
-        location: null, notes: null, alarms: [alarm1, alarm2], sourceLine,
+        location: null, notes: null,
+        alarms: [setHourMinute(nightBefore, 20, 0), new Date(start.getTime() - 2 * 3600 * 1000)],
+        sourceLine,
       };
     }
   }
-
-  const start = setHourMinute(date, 4, 0);
-  const end = setHourMinute(date, 9, 0);
-  return {
-    category: { kind: 'reserve' },
-    date, title: 'Reserve', isAllDay: false,
-    startDate: start, endDate: end,
-    location: null, notes: null, alarms: [], sourceLine,
-  };
+  result.assumptions.push({
+    date,
+    message: `"XS" on ${formatDay(date)} has no time window in its description ("${sourceLine}") — shown as an all-day Reserve.`,
+  });
+  return buildReserveEvent(date, '');
 }
 
 function buildProjectWorkEvent(date, sourceLine) {
@@ -286,7 +301,17 @@ function buildTrainingEvent(raw, date, codeUpper, studentPairs, descriptionRaw, 
   const startDate = setHourMinute(date, hour, minute);
 
   let endDate;
-  if (SIX_HOUR_CODES.has(codeUpper)) {
+  if (ACADEMIC_CODES.has(codeUpper)) {
+    const cap = new Date(startDate.getTime() + ACADEMIC_MAX_HOURS * 3600 * 1000);
+    const explicitEnd = parseExplicitEndTime(descriptionRaw, startDate);
+    endDate = explicitEnd && explicitEnd < cap ? explicitEnd : cap;
+    if (explicitEnd && explicitEnd > cap) {
+      result.assumptions.push({
+        date,
+        message: `"${codeUpper}" on ${formatDay(date)} lists a window longer than ${ACADEMIC_MAX_HOURS} hours ("${descriptionRaw}") — capped at ${ACADEMIC_MAX_HOURS} hours.`,
+      });
+    }
+  } else if (SIX_HOUR_CODES.has(codeUpper)) {
     endDate = new Date(startDate.getTime() + 6 * 3600 * 1000);
   } else if (EIGHT_HOUR_CODES.has(codeUpper)) {
     endDate = new Date(startDate.getTime() + 8 * 3600 * 1000);
@@ -323,7 +348,9 @@ function buildTrainingEvent(raw, date, codeUpper, studentPairs, descriptionRaw, 
   if (locationAssumption) result.assumptions.push(locationAssumption);
   if (location === null && raw.simLoc) extraNotes.push(`Location: ${raw.simLoc}`);
 
-  const notes = buildNotes(studentPairs, raw.simLoc, location, extraNotes);
+  const classroomCapacity = parseLocation(raw.simLoc, date).capacity;
+  if (classroomCapacity) extraNotes.push(`Room capacity: max ${classroomCapacity}`);
+  const notes = buildNotes(studentPairs, classroomCapacity ? '' : raw.simLoc, location, extraNotes);
 
   const nightBefore = addDays(startOfDay(date), -1);
   const alarm1 = setHourMinute(nightBefore, 20, 0);
@@ -363,6 +390,7 @@ function interpret(raw, date, result) {
   // day before it ever reached buildReserveEvent.
   if (codeUpper === RESERVE_CODE) return buildReserveEvent(date, raw.tailText);
   if (codeUpper === PROJECT_WORK_CODE) return buildProjectWorkEvent(date, raw.tailText);
+  if (codeUpper === 'XS') return buildXsEvent(date, raw.tailText, result);
 
   // Everything else (training codes) needs a real start time; the sentinel
   // means this row has none, so there's nothing to build.
@@ -402,6 +430,20 @@ function parseSchedule(bidPeriodLine, rawEvents) {
       continue;
     }
     previousDayOfMonth = resolved.dayOfMonth;
+
+    // A "TRADE - <old assignment>" row records what was in that spot before a
+    // swap, for the dated day above it. It is not duty: attach it as a note
+    // to that day's event (or drop it if the day has no event).
+    const tradeMatch = /^\s*TRADE\s*-\s*(.+)$/i.exec(raw.tailText || '');
+    if (tradeMatch) {
+      const same = result.addedEvents.filter((e) => e.date.getTime() === resolved.date.getTime());
+      const target = same[same.length - 1];
+      if (target) {
+        const line = `Trade: previously ${tradeMatch[1].trim()}`;
+        target.notes = target.notes ? `${target.notes}\n${line}` : line;
+      }
+      continue;
+    }
 
     const event = interpret(raw, resolved.date, result);
     if (event) result.addedEvents.push(event);
