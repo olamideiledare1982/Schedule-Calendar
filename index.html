@@ -191,10 +191,23 @@
         <div class="pl-controls" style="margin:6px 0 0;width:100%">
           <button class="pl-btn" id="plAdd2" type="button">Add plan</button>
           <button class="pl-btn" id="plDup2" type="button">Duplicate</button>
+          <button class="pl-btn" id="plStar" type="button">Star</button>
           <button class="pl-btn" id="plRename" type="button">Rename</button>
           <button class="pl-btn" id="plDel" type="button">Delete</button>
         </div>
       </div>
+      <div id="plInline" class="pl-inline" hidden>
+        <span id="plInlineMsg"></span>
+        <input type="text" id="plInlineInput" maxlength="40" aria-label="Plan name">
+        <button class="pl-btn" id="plInlineOk" type="button">OK</button>
+        <button class="pl-btn" id="plInlineNo" type="button">Cancel</button>
+      </div>
+      <div id="plFilterRow" class="pl-filter" hidden><input type="search" id="plFilter" placeholder="Search plans" aria-label="Search plans"></div>
+      <details id="plCmp" class="pl-setup pl-cmpbox" hidden>
+        <summary>Compare plans</summary>
+        <div id="plCmpList"></div>
+        <div id="plCmpTable" class="pl-hint"></div>
+      </details>
       <details id="plSetup" class="pl-setup" open>
         <summary id="plSetupSum">Setup</summary>
       <div class="pl-controls">
@@ -243,12 +256,33 @@
       <div class="pl-legend">
         <span><i class="pl-swatch w"></i>Work</span>
         <span><i class="pl-swatch o"></i>Day off (includes fly days)</span>
-        <span><i class="pl-swatch h"></i>HO (holiday off)</span>
+        <span><i class="pl-swatch r"></i>RD1 (locked, set in Setup)</span>
+        <span><i class="pl-swatch h"></i>HO (holiday off, also a holiday inside RD1)</span>
         <span><i class="pl-swatch dot"></i>Holiday date</span>
         <span><i class="pl-swatch auto"></i>Work filled in automatically</span>
         <span><i class="pl-swatch run"></i>Work run over 6 days</span>
         <span><i class="pl-swatch hatch"></i>Diagonal lines: carry-over, not counted</span>
       </div>
+      <details id="plAward" class="pl-setup">
+        <summary>Plan vs awarded</summary>
+        <div class="pl-controls">
+          <button class="pl-btn" id="plAwardBtn" type="button">Load awarded schedule (PDF)</button>
+          <button class="pl-btn" id="plAwardClear" type="button" disabled>Clear</button>
+          <input type="file" id="plAwardFile" accept="application/pdf" hidden>
+        </div>
+        <div id="plAwardOut" class="pl-hint"></div>
+        <div class="pl-hint">Days that differ get a dashed outline on the calendar. Switch plans to see which one matched best.</div>
+      </details>
+      <details id="plBackup" class="pl-setup">
+        <summary>Backup and restore</summary>
+        <div class="pl-controls">
+          <button class="pl-btn" id="plBackupSave" type="button">Save backup file</button>
+          <button class="pl-btn" id="plBackupLoad" type="button">Restore from file</button>
+          <input type="file" id="plBackupFile" accept="application/json,.json" hidden>
+        </div>
+        <div id="plBackupNote" class="pl-hint"></div>
+        <div class="pl-hint">Your plans live only on this device. A backup file keeps all plans, RD1 ranges and imported data.</div>
+      </details>
       <div class="pl-stats">
         <div class="pl-stat"><div class="k">Days off (with RD1)</div><div class="v" id="plOff">0</div></div>
         <div class="pl-stat"><div class="k">RD1 days</div><div class="v" id="plRd1">0</div></div>
@@ -261,15 +295,12 @@
         <div class="pl-stat"><div class="k">Unmarked</div><div class="v" id="plUn">0</div></div>
       </div>
       <div id="plNote" class="pl-note"></div>
-      <div id="plCmp" class="pl-cmpbox" hidden>
-        <div class="pl-rd1-h"><b>Compare plans</b></div>
-        <div id="plCmpList"></div>
-        <div id="plCmpTable" class="pl-hint"></div>
-      </div>
       <div id="plDeadlines" class="pl-deadlines" hidden>
         <div class="pl-dl-title" id="plDlTitle"></div>
         <div id="plDlSdo"></div>
         <div id="plDlGrp"></div>
+        <button class="pl-btn" id="plRemind" type="button" style="margin-top:6px">Download reminders (.ics)</button>
+        <div id="plRemindNote" class="pl-hint"></div>
         <div class="pl-hint">From the contract (UPA 23-D-4): bidding opens no later than 0001 local on the first day and closes at 1600 local on the last. The IE PBS newsletter has the exact dates and times.</div>
       </div>
       <p class="pl-foot">The goal is your days off (13 or more, up to 31) plus your fly days, all marked as Off. HO days are not part of it. Carry-over marks only help the 6-day work-run check. This is a plan of when you want to work and which days you want off. It can't see seniority or what other bidders ask for, so it doesn't predict what you'll be awarded.</p>

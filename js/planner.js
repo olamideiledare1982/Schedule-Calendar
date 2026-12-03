@@ -256,7 +256,74 @@
     return out;
   }
 
+  // ---- Plan vs awarded -----------------------------------------------------
+  // planStatus(k) gives 'w' | 'o' | 'h' | null for each in-month day. awarded maps
+  // date keys to 'w' | 'o' | 'h' from the schedule PDF. Days the plan left
+  // unmarked, or the PDF has no data for, are not judged.
+  function compareAwarded(grid, planStatus, awarded) {
+    var r = { planned: 0, matched: 0, offGotWork: [], workGotOff: [], hoDiff: [], unplanned: 0, noData: 0 };
+    grid.cells.forEach(function (c) {
+      if (!c.inMonth) return;
+      var k = key(c.date), want = planStatus(k), got = awarded[k];
+      if (!want) { r.unplanned++; return; }
+      if (!got) { r.noData++; return; }
+      r.planned++;
+      if (want === got) r.matched++;
+      else if (want === 'o' && got === 'w') r.offGotWork.push(c.date);
+      else if (want === 'w' && got === 'o') r.workGotOff.push(c.date);
+      else r.hoDiff.push(c.date);
+    });
+    return r;
+  }
+
+  // ---- Bid deadline reminders (.ics) ----------------------------------------
+  function icsText(t) { return String(t).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n'); }
+  function icsFold(line) {
+    var out = [], rest = line;
+    while (rest.length > 74) { out.push(rest.slice(0, 74)); rest = ' ' + rest.slice(74); }
+    out.push(rest);
+    return out.join('\r\n');
+  }
+  function p2(n) { return String(n).padStart(2, '0'); }
+  function ymd(d) { return d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()); }
+  // Two events per window. Opens: an all-day event with a reminder at 0900 the
+  // day before. Closes: 1600 Denver with reminders 1 day and 2 hours ahead.
+  function reminderIcs(startStr, endStr, now) {
+    var bw = bidWindows(startStr, endStr, now || new Date());
+    if (!bw) return null;
+    var stamp = (now || new Date()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    var tag = startStr.replace(/-/g, '');
+    var note = 'Contract times are the latest the window may open (UPA 23-D-4). Check the monthly IEBID newsletter for the published dates.';
+    var lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//UA Bid Planner//EN', 'CALSCALE:GREGORIAN',
+      'X-WR-CALNAME:Bid deadlines ' + bw.name];
+    function ev(uid, summary, build) {
+      lines.push('BEGIN:VEVENT', 'UID:' + uid + '@ua-bid-planner', 'DTSTAMP:' + stamp, 'SUMMARY:' + icsText(summary));
+      build();
+      lines.push('DESCRIPTION:' + icsText(note), 'END:VEVENT');
+    }
+    function opens(id, name, d) {
+      ev('bid-' + tag + '-' + id + '-open', name + ' opens', function () {
+        lines.push('DTSTART;VALUE=DATE:' + ymd(d), 'DTEND;VALUE=DATE:' + ymd(addDays(d, 1)),
+          'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(name + ' opens tomorrow'), 'TRIGGER:-PT15H', 'END:VALARM');
+      });
+    }
+    function closes(id, name, d) {
+      ev('bid-' + tag + '-' + id + '-close', name + ' closes 1600', function () {
+        lines.push('DTSTART;TZID=America/Denver:' + ymd(d) + 'T160000', 'DTEND;TZID=America/Denver:' + ymd(d) + 'T163000',
+          'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(name + ' closes tomorrow at 1600'), 'TRIGGER:-P1D', 'END:VALARM',
+          'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(name + ' closes in 2 hours'), 'TRIGGER:-PT2H', 'END:VALARM');
+      });
+    }
+    opens('sdo', 'SDO/RDO bidding (' + bw.name + ')', bw.sdo.open);
+    closes('sdo', 'SDO/RDO bidding (' + bw.name + ')', bw.sdo.close);
+    opens('grp', 'Bid groups bidding (' + bw.name + ')', bw.group.open);
+    closes('grp', 'Bid groups bidding (' + bw.name + ')', bw.group.close);
+    lines.push('END:VCALENDAR');
+    return lines.map(icsFold).join('\r\n') + '\r\n';
+  }
+
   var PlannerLogic = {
+    compareAwarded: compareAwarded, reminderIcs: reminderIcs,
     rd1KeysFor: rd1KeysFor,
     BUF: BUF, parseDate: parseDate, key: key, label: label, addDays: addDays,
     isHoliday: isHoliday, isOtherHoliday: isOtherHoliday, buildGrid: buildGrid, nextMark: nextMark, summarize: summarize, clampBase: clampBase,
@@ -290,7 +357,8 @@
       fly: isFinite(+p.fly) ? Math.max(0, Math.round(+p.fly)) : DEFAULTS.fly,
       base: clampBase(p.base === undefined ? DEFAULTS.base : p.base),
       auto: p.auto === undefined ? DEFAULTS.auto : !!p.auto,
-      marks: p.marks && typeof p.marks === 'object' ? p.marks : {}
+      marks: p.marks && typeof p.marks === 'object' ? p.marks : {},
+      star: !!p.star
     };
   }
   function cleanRanges(r) {
@@ -303,10 +371,17 @@
     try { raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { raw = null; }
     if (raw && typeof raw === 'object' && Array.isArray(raw.plans) && raw.plans.length) {
       var plans = raw.plans.map(cleanPlan);
+      var startV2 = typeof raw.start === 'string' ? raw.start : DEFAULTS.start;
+      var rd1m = {};
+      if (raw.rd1m && typeof raw.rd1m === 'object') {
+        Object.keys(raw.rd1m).forEach(function (k) { rd1m[k] = cleanRanges(raw.rd1m[k]); });
+      } else if (Array.isArray(raw.rd1) && raw.rd1.length) {
+        rd1m[startV2] = cleanRanges(raw.rd1);      // earlier version kept one shared list
+      }
       return {
-        start: typeof raw.start === 'string' ? raw.start : DEFAULTS.start,
+        start: startV2,
         end: typeof raw.end === 'string' ? raw.end : DEFAULTS.end,
-        rd1: cleanRanges(raw.rd1), plans: plans,
+        rd1m: rd1m, plans: plans,
         cur: Math.min(plans.length - 1, Math.max(0, Math.round(+raw.cur) || 0))
       };
     }
@@ -318,20 +393,36 @@
     return {
       start: typeof old.start === 'string' ? old.start : DEFAULTS.start,
       end: typeof old.end === 'string' ? old.end : DEFAULTS.end,
-      rd1: [], plans: [first], cur: 0
+      rd1m: {}, plans: [first], cur: 0
     };
   }
   function openPlan(i) {
     var p = state.plans[i];
     state.cur = i;
-    model = { start: state.start, end: state.end, rd1: state.rd1, id: p.id, name: p.name,
-      fly: p.fly, base: p.base, auto: p.auto, marks: p.marks };
+    model = { start: state.start, end: state.end, rd1Key: state.start, rd1: rd1ListFor(state.start),
+      id: p.id, name: p.name, star: p.star, fly: p.fly, base: p.base, auto: p.auto, marks: p.marks };
     undoStack = undoStacks[p.id] || (undoStacks[p.id] = []);
   }
+  // RD1 ranges belong to one bid month, keyed by the month's start date.
+  function rd1ListFor(startKey) {
+    if (!state.rd1m[startKey]) state.rd1m[startKey] = [];
+    return state.rd1m[startKey];
+  }
   function syncOut() {
-    state.start = model.start; state.end = model.end; state.rd1 = model.rd1;
-    state.plans[state.cur] = { id: model.id, name: model.name, fly: model.fly, base: model.base,
-      auto: model.auto, marks: model.marks };
+    state.start = model.start; state.end = model.end;
+    state.rd1m[model.rd1Key] = model.rd1;
+    state.plans[state.cur] = { id: model.id, name: model.name, star: !!model.star, fly: model.fly,
+      base: model.base, auto: model.auto, marks: model.marks };
+  }
+  // Called when the bid month dates change: keep the old month's RD1 under its own
+  // key and pick up the list saved for the new month.
+  function changeMonth(startV, endV) {
+    syncOut();
+    model.start = startV; model.end = endV;
+    if (startV && startV !== model.rd1Key) {
+      model.rd1Key = startV;
+      model.rd1 = rd1ListFor(startV);
+    }
   }
   function saveModel() {
     syncOut();
@@ -339,6 +430,7 @@
   }
   function newPlanId() { return 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e4); }
   function rd1Now() { return rd1KeysFor(buildGrid(model.start, model.end), model.rd1); }
+  function rd1ForState() { return state.rd1m[state.start] || []; }
 
   var HATCH = '<svg class="pl-hx" viewBox="0 0 48 52" preserveAspectRatio="none" aria-hidden="true">';
   for (var hx = -52; hx <= 48; hx += 8) {
@@ -400,10 +492,11 @@
 
   // Undo: remembers the marks before each change (in memory only).
   function commit(mutator) {
-    var before = JSON.stringify(model.marks);
+    var before = JSON.stringify(model.marks), beforeR = JSON.stringify(model.rd1);
     mutator();
-    if (JSON.stringify(model.marks) !== before) {
-      undoStack.push(before);
+    var changedM = JSON.stringify(model.marks) !== before, changedR = JSON.stringify(model.rd1) !== beforeR;
+    if (changedM || changedR) {
+      undoStack.push({ m: before, r: changedR ? beforeR : null });
       if (undoStack.length > 50) undoStack.shift();
     }
     saveModel();
@@ -449,20 +542,53 @@
   function planSummary(i, grid) {
     syncOut();
     var p = state.plans[i];
-    return summarize(grid, p.marks, p.fly, p.base, p.auto, rd1KeysFor(grid, state.rd1));
+    return summarize(grid, p.marks, p.fly, p.base, p.auto, rd1KeysFor(grid, rd1ForState()));
+  }
+
+  var inlineMode = null;      // null | 'rename' | 'delete' | 'restore'
+  var lastDeleted = null;     // { plan, index, stack } so a deleted plan can be restored
+  var pendingBackup = null;   // parsed backup waiting for confirmation
+  var planFilter = '';
+
+  function renderInline() {
+    var box = $('plInline'), msg = $('plInlineMsg'), inp = $('plInlineInput');
+    var show = true, ok = 'OK', no = 'Cancel', showInput = false;
+    if (inlineMode === 'rename') { msg.textContent = 'Plan name'; showInput = true; ok = 'Save'; }
+    else if (inlineMode === 'delete') { msg.textContent = 'Delete "' + model.name + '"?'; ok = 'Delete'; }
+    else if (inlineMode === 'restore') {
+      msg.textContent = 'Replace all plans on this device with the backup (' +
+        pendingBackup.plans.length + ' plan' + (pendingBackup.plans.length === 1 ? '' : 's') + ')?';
+      ok = 'Replace';
+    } else if (lastDeleted) { msg.textContent = 'Deleted "' + lastDeleted.plan.name + '".'; ok = 'Restore'; no = 'Dismiss'; }
+    else show = false;
+    box.hidden = !show;
+    inp.hidden = !showInput;
+    if (showInput && document.activeElement !== inp) inp.value = model.name;
+    $('plInlineOk').textContent = ok;
+    $('plInlineNo').textContent = no;
   }
 
   function renderPlans(grid) {
+    renderInline();
     var many = state.plans.length > 1;
     $('plBar').hidden = !many;
     $('plCmp').hidden = !many;
     $('plAddRow').hidden = many;
     if (!many) return;
+    $('plStar').textContent = model.star ? 'Unstar' : 'Star';
+    $('plFilterRow').hidden = state.plans.length < 7;
     var sel = $('plSel');
     sel.innerHTML = '';
-    state.plans.forEach(function (p, i) {
+    var q = planFilter.trim().toLowerCase();
+    var order = state.plans.map(function (p, i) { return i; }).filter(function (i) {
+      return i === state.cur || !q || state.plans[i].name.toLowerCase().indexOf(q) !== -1;
+    }).sort(function (x, y) {
+      return (state.plans[y].star ? 1 : 0) - (state.plans[x].star ? 1 : 0) || x - y;
+    });
+    order.forEach(function (i) {
+      var p = state.plans[i];
       var o = document.createElement('option');
-      o.value = i; o.textContent = p.name;
+      o.value = i; o.textContent = (p.star ? '★ ' : '') + p.name;
       if (i === state.cur) o.selected = true;
       sel.appendChild(o);
     });
@@ -492,7 +618,11 @@
       box.textContent = 'Tick two or more plans to compare them.';
       return;
     }
-    var sums = picked.map(function (i) { return planSummary(i, grid); });
+    var sums = picked.map(function (i) {
+      var x = planSummary(i, grid);
+      x._marks = state.plans[i].marks; x._rd1 = rd1KeysFor(grid, rd1ForState());
+      return x;
+    });
     function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
     var rows = [
       ['Days off (with RD1)', function (x) { return x.off + ' of ' + x.goal; }],
@@ -502,6 +632,17 @@
       ['Longest work run', function (x) { return x.longestRun; }],
       ['Over 6 days', function (x) { var n = Object.keys(x.flaggedRun).length; return n ? n + ' days' : 'None'; }]
     ];
+    var awd = awardedForMonth();
+    if (awd) {
+      rows.push(['Matches awarded', function (x) {
+        var r = compareAwarded(grid, function (k) {
+          if (x._rd1[k] === true) return 'o';
+          if (x._rd1[k] === 'free') return 'h';
+          return x._marks[k] || (x.implied[k] ? 'w' : null);
+        }, awd.days);
+        return r.matched + ' of ' + r.planned;
+      }]);
+    }
     var h = '<table class="pl-cmp"><tr><th></th>' + picked.map(function (i) {
       return '<th>' + esc(state.plans[i].name) + '</th>';
     }).join('') + '</tr>';
@@ -526,10 +667,125 @@
       var x = document.createElement('button');
       x.type = 'button'; x.className = 'pl-btn'; x.textContent = 'Remove';
       x.setAttribute('aria-label', 'Remove RD1 range ' + t.textContent);
-      x.addEventListener('click', function () { model.rd1.splice(i, 1); saveModel(); render(); });
+      x.addEventListener('click', function () { commit(function () { model.rd1.splice(i, 1); }); });
       row.appendChild(t); row.appendChild(x);
       list.appendChild(row);
     });
+  }
+
+  // ---- Backup and restore -------------------------------------------------
+  var AWARD_KEY = 'ua-planner-awarded-v1';
+  function download(name, text, type) {
+    var blob = new Blob([text], { type: type || 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function readJsonKey(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+  function exportBackup() {
+    syncOut();
+    var data = { app: 'ua-bid-planner', version: 2, savedAt: new Date().toISOString(),
+      state: state, imported: readJsonKey(IMPORT_KEY), awarded: readJsonKey(AWARD_KEY) };
+    var d = new Date();
+    var name = 'bid-planner-backup-' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+      '-' + String(d.getDate()).padStart(2, '0') + '.json';
+    download(name, JSON.stringify(data));
+    $('plBackupNote').textContent = 'Saved ' + name + ' with ' + state.plans.length + ' plan' + (state.plans.length === 1 ? '' : 's') + '.';
+  }
+  function parseBackup(text) {
+    var b;
+    try { b = JSON.parse(text); } catch (e) { return null; }
+    if (!b || b.app !== 'ua-bid-planner' || !b.state || !Array.isArray(b.state.plans) || !b.state.plans.length) return null;
+    return { plans: b.state.plans, backup: b };
+  }
+  function applyBackup(pb) {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(pb.backup.state));
+      if (pb.backup.imported) localStorage.setItem(IMPORT_KEY, JSON.stringify(pb.backup.imported));
+      if (pb.backup.awarded) localStorage.setItem(AWARD_KEY, JSON.stringify(pb.backup.awarded));
+    } catch (e) { $('plBackupNote').textContent = 'Could not save the restored data on this device.'; return; }
+    state = loadState();
+    undoStacks = {}; cmpChecked = {}; lastDeleted = null; planFilter = '';
+    openPlan(state.cur);
+    saveModel();
+    syncInputs();
+    $('plStart').value = model.start; $('plEnd').value = model.end;
+    $('plBackupNote').textContent = 'Restored ' + state.plans.length + ' plan' + (state.plans.length === 1 ? '' : 's') + '.';
+  }
+
+  // ---- Plan vs awarded (UI) -------------------------------------------------
+  var awardMessage = '';
+  function loadAwarded() {
+    var a = readJsonKey(AWARD_KEY);
+    return a && typeof a === 'object' && a.byStart && typeof a.byStart === 'object' ? a : { byStart: {} };
+  }
+  function awardedForMonth() { return loadAwarded().byStart[model.start] || null; }
+  function planStatusFn(grid, s, rd1k) {
+    return function (k) {
+      if (rd1k[k] === true) return 'o';
+      if (rd1k[k] === 'free') return 'h';
+      return model.marks[k] || (s.implied[k] ? 'w' : null);
+    };
+  }
+  async function loadAwardedPdf(file) {
+    if (!file) return;
+    awardMessage = 'Reading ' + file.name + '...';
+    render();
+    try {
+      if (!root.pdfjsLib || typeof root.extractFromPdf !== 'function' || typeof root.parseSchedule !== 'function') {
+        awardMessage = 'The PDF reader has not loaded yet. Connect to the internet once so it can load, then try again.';
+        render(); return;
+      }
+      var pdf = await root.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      var extracted = await root.extractFromPdf(pdf);
+      if (!extracted.events || !extracted.events.length) { awardMessage = 'No recognizable schedule rows were found in that PDF.'; render(); return; }
+      var parsed = root.parseSchedule(extracted.bidPeriodLine, extracted.events);
+      if (!parsed.bidPeriodStart || key(parsed.bidPeriodStart) !== key(parseDate(model.start))) {
+        awardMessage = parsed.bidPeriodStart && parsed.bidPeriodEnd
+          ? 'That schedule covers ' + label(parsed.bidPeriodStart) + ' to ' + label(parsed.bidPeriodEnd) + ', not the bid month in Setup.'
+          : 'Could not read the bid period from that PDF.';
+        render(); return;
+      }
+      var days = marksFromDayCodes(parsed.dayCodes);
+      var a = loadAwarded();
+      a.byStart[model.start] = { days: days, file: file.name };
+      try { localStorage.setItem(AWARD_KEY, JSON.stringify(a)); } catch (e) { /* ignore */ }
+      awardMessage = 'Loaded ' + file.name + '.';
+      render();
+    } catch (err) {
+      awardMessage = 'Could not read that PDF: ' + (err && err.message ? err.message : err);
+      render();
+    }
+  }
+  function clearAwarded() {
+    var a = loadAwarded();
+    delete a.byStart[model.start];
+    try { localStorage.setItem(AWARD_KEY, JSON.stringify(a)); } catch (e) { /* ignore */ }
+    awardMessage = '';
+    render();
+  }
+  function listDates(arr) { return arr.map(function (d) { return label(d); }).join(', '); }
+  function renderAward(grid, s, rd1k) {
+    var aw = awardedForMonth(), box = $('plAwardOut');
+    $('plAwardClear').disabled = !aw;
+    if (!aw) { box.textContent = awardMessage || 'Load the schedule you were awarded for this bid month to see how it differs from this plan.'; return null; }
+    var r = compareAwarded(grid, planStatusFn(grid, s, rd1k), aw.days);
+    var lines = [];
+    lines.push('Awarded schedule: ' + aw.file + '.');
+    lines.push('Matched this plan on ' + r.matched + ' of ' + r.planned + ' planned days.');
+    if (r.offGotWork.length) lines.push('Wanted off, got work (' + r.offGotWork.length + '): ' + listDates(r.offGotWork) + '.');
+    if (r.workGotOff.length) lines.push('Wanted work, got off (' + r.workGotOff.length + '): ' + listDates(r.workGotOff) + '.');
+    if (r.hoDiff.length) lines.push('HO differences (' + r.hoDiff.length + '): ' + listDates(r.hoDiff) + '.');
+    if (r.unplanned) lines.push(r.unplanned + ' day' + (r.unplanned === 1 ? '' : 's') + ' left unmarked in this plan were not compared.');
+    if (awardMessage) lines.push(awardMessage);
+    box.innerHTML = '';
+    lines.forEach(function (t) { var d = document.createElement('div'); d.textContent = t; box.appendChild(d); });
+    var diff = {};
+    r.offGotWork.concat(r.workGotOff, r.hoDiff).forEach(function (d) { diff[key(d)] = true; });
+    return diff;
   }
 
   function switchPlan(i) {
@@ -572,6 +828,7 @@
     if (grid.error) { $('plPeriod').textContent = ''; $('plSetupSum').textContent = 'Setup'; renderExtras(grid); return; }
     var rd1k = rd1KeysFor(grid, model.rd1);
     var s = summarize(grid, model.marks, model.fly, model.base, model.auto, rd1k);
+    var diffK = renderAward(grid, s, rd1k) || {};
 
     grid.cells.forEach(function (c) {
       var k = key(c.date), isFree = rd1k[k] === 'free', isRd1 = rd1k[k] === true || isFree,
@@ -584,6 +841,7 @@
       else if (mark) cls += ' ' + mark;
       else if (c.inMonth && s.implied[k]) cls += ' w auto';
       if (c.editable && s.flaggedRun[k]) cls += ' run';
+      if (c.inMonth && diffK[k]) cls += ' diff';
       b.className = cls;
       var isStart = c.date.getTime() === grid.start.getTime();
       var mon = (c.date.getDate() === 1 || isStart) ? MN[c.date.getMonth()] : '';
@@ -593,7 +851,7 @@
         '<span class="pl-tx"><span>' + c.date.getDate() + '</span><small>' + sub + '</small></span>' +
         (isAnyHoliday(c.date) ? '<span class="pl-hol"></span>' : '');
       b.setAttribute('aria-label', label(c.date) + (c.inMonth ? '' : ' carry-over') +
-        (!c.editable ? ' not editable' : (isFree ? ' holiday inside your RD1 block, a free day off' : isRd1 ? ' RD1 day off, set in the RD1 section' : mark ? ARIA[mark] : ((c.inMonth && s.implied[k]) ? ' work, filled in automatically' : ' unmarked'))));
+        (!c.editable ? ' not editable' : (diffK[k] ? ' differs from the awarded schedule,' : '') + (isFree ? ' holiday inside your RD1 block, a free day off' : isRd1 ? ' RD1 day off, set in the RD1 section' : mark ? ARIA[mark] : ((c.inMonth && s.implied[k]) ? ' work, filled in automatically' : ' unmarked'))));
       if (c.editable && !isRd1) {
         b.addEventListener('click', function () {
           commit(function () {
@@ -619,7 +877,15 @@
     $('plWork').textContent = s.work;
     $('plRun').textContent = s.longestRun;
     $('plUn').textContent = s.unmarked;
-    $('plNote').textContent = s.notes.join(' ');
+    var hidden = Object.keys(rd1k).filter(function (k) {
+      var m = model.marks[k];
+      return m && m !== (rd1k[k] === 'free' ? 'h' : 'o');
+    }).length;
+    var notes = s.notes.slice();
+    if (hidden) {
+      notes.push(hidden + ' of your marks sit under RD1 days and are hidden. Remove the RD1 range to see them again.');
+    }
+    $('plNote').textContent = notes.join(' ');
     renderExtras(grid);
   }
 
@@ -638,7 +904,7 @@
     $('plBase').value = model.base;
     $('plAuto').checked = model.auto;
     $('plAuto').addEventListener('change', function () { model.auto = $('plAuto').checked; saveModel(); render(); });
-    function onDates() { model.start = $('plStart').value; model.end = $('plEnd').value; impMessage = ''; saveModel(); render(); }
+    function onDates() { changeMonth($('plStart').value, $('plEnd').value); impMessage = ''; saveModel(); render(); }
     $('plStart').addEventListener('change', onDates);
     $('plEnd').addEventListener('change', onDates);
     $('plBase').addEventListener('input', function () {
@@ -689,19 +955,64 @@
     $('plAdd2').addEventListener('click', function () { addPlan(false); });
     $('plDup').addEventListener('click', function () { addPlan(true); });
     $('plDup2').addEventListener('click', function () { addPlan(true); });
-    $('plRename').addEventListener('click', function () {
-      var n = window.prompt('Plan name', model.name);
-      if (n && n.trim()) { model.name = n.trim().slice(0, 40); saveModel(); render(); }
+    $('plRename').addEventListener('click', function () { inlineMode = 'rename'; renderInline(); $('plInlineInput').focus(); });
+    $('plDel').addEventListener('click', function () { if (state.plans.length > 1) { inlineMode = 'delete'; renderInline(); } });
+    $('plBackupSave').addEventListener('click', exportBackup);
+    $('plBackupLoad').addEventListener('click', function () { $('plBackupFile').click(); });
+    $('plBackupFile').addEventListener('change', function () {
+      var f = $('plBackupFile').files && $('plBackupFile').files[0];
+      $('plBackupFile').value = '';
+      if (!f) return;
+      f.text().then(function (t) {
+        var pb = parseBackup(t);
+        if (!pb) { $('plBackupNote').textContent = 'That file is not a bid planner backup.'; return; }
+        pendingBackup = pb; inlineMode = 'restore'; $('plBackupNote').textContent = ''; renderInline();
+      });
     });
-    $('plDel').addEventListener('click', function () {
-      if (state.plans.length < 2) return;
-      if (!window.confirm('Delete "' + model.name + '"? This cannot be undone.')) return;
-      saveModel();
-      var gone = state.plans.splice(state.cur, 1)[0];
-      delete undoStacks[gone.id]; delete cmpChecked[gone.id];
-      openPlan(Math.max(0, state.cur - (state.cur >= state.plans.length ? 1 : 0)));
-      saveModel(); syncInputs(); render();
+    $('plAwardBtn').addEventListener('click', function () { $('plAwardFile').click(); });
+    $('plAwardFile').addEventListener('change', function () {
+      var f = $('plAwardFile').files && $('plAwardFile').files[0];
+      $('plAwardFile').value = '';
+      loadAwardedPdf(f);
     });
+    $('plAwardClear').addEventListener('click', clearAwarded);
+    $('plRemind').addEventListener('click', function () {
+      var ics = reminderIcs(model.start, model.end, new Date());
+      if (!ics) { $('plRemindNote').textContent = 'Enter a valid bid month in Setup first.'; return; }
+      download('bid-deadlines-' + model.start + '.ics', ics, 'text/calendar');
+      $('plRemindNote').textContent = 'Saved. Open the file to add 4 events with reminders to your calendar.';
+    });
+    $('plStar').addEventListener('click', function () { model.star = !model.star; saveModel(); render(); });
+    $('plFilter').addEventListener('input', function () { planFilter = $('plFilter').value; renderPlans(); });
+    $('plInlineNo').addEventListener('click', function () {
+      if (inlineMode === null) lastDeleted = null;
+      inlineMode = null; pendingBackup = null; render();
+    });
+    $('plInlineOk').addEventListener('click', function () {
+      if (inlineMode === 'rename') {
+        var n = $('plInlineInput').value.trim();
+        if (n) { model.name = n.slice(0, 40); saveModel(); }
+      } else if (inlineMode === 'delete' && state.plans.length > 1) {
+        saveModel();
+        var idx = state.cur, gone = state.plans.splice(idx, 1)[0];
+        lastDeleted = { plan: gone, index: idx, stack: undoStacks[gone.id] || [] };
+        delete undoStacks[gone.id]; delete cmpChecked[gone.id];
+        openPlan(Math.min(idx, state.plans.length - 1));
+        saveModel(); syncInputs();
+      } else if (inlineMode === 'restore' && pendingBackup) {
+        applyBackup(pendingBackup);
+      } else if (inlineMode === null && lastDeleted) {
+        state.plans.splice(lastDeleted.index, 0, lastDeleted.plan);
+        undoStacks[lastDeleted.plan.id] = lastDeleted.stack;
+        saveModel();
+        openPlan(lastDeleted.index);
+        lastDeleted = null;
+        saveModel(); syncInputs();
+      }
+      inlineMode = null; pendingBackup = null;
+      render();
+    });
+    $('plInlineInput').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') $('plInlineOk').click(); });
     $('plRd1Add').addEventListener('click', function () {
       var f = $('plRd1From').value, t = $('plRd1To').value;
       if (!f || !t) { $('plRd1Err').textContent = 'Enter both dates.'; return; }
@@ -709,12 +1020,13 @@
       $('plRd1Err').textContent = '';
       var dup = model.rd1.some(function (r) { return r.from === f && r.to === t; });
       if (dup) { $('plRd1Err').textContent = 'That range is already added.'; return; }
-      model.rd1.push({ from: f, to: t });
-      saveModel(); render();
+      commit(function () { model.rd1.push({ from: f, to: t }); });
     });
     $('plUndo').addEventListener('click', function () {
       if (!undoStack.length) return;
-      model.marks = JSON.parse(undoStack.pop());
+      var e = undoStack.pop();
+      model.marks = JSON.parse(e.m);
+      if (e.r !== null) { model.rd1 = JSON.parse(e.r); state.rd1m[model.rd1Key] = model.rd1; }
       saveModel(); render();
     });
     render();

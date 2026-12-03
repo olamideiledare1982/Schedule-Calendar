@@ -127,3 +127,14 @@ table.pl-cmp { width: 100%; border-collapse: collapse; font-size: 0.82rem; margi
 .pl-info { font-size: 0.82rem; color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 4px 10px; margin: 0 0 8px; }
 .pl-info p { margin: 6px 0; }
 .pl-info[hidden] { display: none; }
+
+.pl-swatch.r { background: var(--pl-off-bg); border: 2px solid var(--pl-off-line); }
+.pl-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; font-size: 0.9rem; }
+.pl-inline[hidden], .pl-filter[hidden] { display: none; }
+.pl-inline input[type=text] { flex: 1; min-width: 120px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 0.95rem; }
+.pl-inline input[hidden] { display: none; }
+.pl-filter { margin: 0 0 8px; }
+.pl-filter input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 0.95rem; }
+details.pl-cmpbox[hidden] { display: none; }
+
+.pl-c.diff { outline: 2px dashed var(--blue); outline-offset: -3px; }
