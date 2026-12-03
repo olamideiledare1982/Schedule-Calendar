@@ -35,6 +35,27 @@
       (m === 10 && d.getDay() === 4 && dd >= 22 && dd <= 28);
   }
 
+  // The other four United Holidays in UPA 2-GG. They get a dot on the calendar but
+  // are not treated as free days off, because the contract text only ties that
+  // rule to Thanksgiving, Christmas and New Year's Day (23-D-5).
+  function easter(y) {
+    var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4,
+      f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3),
+      h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4,
+      l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+      mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1;
+    return new Date(y, mo - 1, da);
+  }
+  function isOtherHoliday(d) {
+    var m = d.getMonth(), dd = d.getDate(), dow = d.getDay();
+    if (m === 6 && dd === 4) return true;                              // Fourth of July
+    if (m === 4 && dow === 1 && dd > 24) return true;                  // Memorial Day: last Monday of May
+    if (m === 8 && dow === 1 && dd <= 7) return true;                  // Labor Day: first Monday of September
+    var e = easter(d.getFullYear());
+    return m === e.getMonth() && dd === e.getDate();                   // Easter Sunday
+  }
+  function isAnyHoliday(d) { return isHoliday(d) || isOtherHoliday(d); }
+
   // Returns { cells, start, end } or { error }. Each cell: { date, inMonth, editable }.
   function buildGrid(startStr, endStr) {
     if (!startStr || !endStr) return { error: 'Enter both dates.' };
@@ -82,7 +103,7 @@
     if (Object.keys(rd1Keys).length) {
       var eff = {};
       Object.keys(marks).forEach(function (k) { eff[k] = marks[k]; });
-      Object.keys(rd1Keys).forEach(function (k) { eff[k] = 'o'; });
+      Object.keys(rd1Keys).forEach(function (k) { eff[k] = rd1Keys[k] === 'free' ? 'h' : 'o'; });
       marks = eff;
     }
     var fly = Math.max(0, Math.round(+flyDays || 0));
@@ -91,7 +112,7 @@
     var off = 0, ho = 0, work = 0, unmarked = 0, inMonthDays = 0, rd1 = 0;
     grid.cells.forEach(function (c) {
       if (c.inMonth && marks[key(c.date)] === 'o') off++;
-      if (c.inMonth && rd1Keys[key(c.date)]) rd1++;
+      if (c.inMonth && rd1Keys[key(c.date)] === true) rd1++;
     });
     var autoOn = autoWork === undefined ? true : !!autoWork;
     var autoFilled = autoOn && off >= goal;
@@ -217,7 +238,10 @@
     } catch (e) { return null; }
   }
 
-  // Dates (editable cells only) covered by RD1 ranges [{from, to}] as 'YYYY-MM-DD'.
+  // Dates (editable cells only) covered by RD1 ranges [{from, to}]: true for an RD1
+  // day, 'free' for Thanksgiving, Dec 25 or Jan 1 inside the range. A holiday in the
+  // block is a day off but uses no RD1 and does not count toward the goal
+  // (UPA 23-D-5), so it behaves like an HO day.
   function rd1KeysFor(grid, ranges) {
     var out = {};
     if (!grid || grid.error || !ranges) return out;
@@ -226,7 +250,7 @@
     grid.cells.forEach(function (c) {
       if (!c.editable) return;
       for (var i = 0; i < rs.length; i++) {
-        if (c.date >= rs[i].a && c.date <= rs[i].b) { out[key(c.date)] = true; return; }
+        if (c.date >= rs[i].a && c.date <= rs[i].b) { out[key(c.date)] = isHoliday(c.date) ? 'free' : true; return; }
       }
     });
     return out;
@@ -235,7 +259,7 @@
   var PlannerLogic = {
     rd1KeysFor: rd1KeysFor,
     BUF: BUF, parseDate: parseDate, key: key, label: label, addDays: addDays,
-    isHoliday: isHoliday, buildGrid: buildGrid, nextMark: nextMark, summarize: summarize, clampBase: clampBase,
+    isHoliday: isHoliday, isOtherHoliday: isOtherHoliday, buildGrid: buildGrid, nextMark: nextMark, summarize: summarize, clampBase: clampBase,
     marksFromDayCodes: marksFromDayCodes, importFillTargets: importFillTargets,
     bidWindows: bidWindows, saveImported: saveImported,
     LABEL: LABEL, ARIA: ARIA, MN: MN
@@ -490,7 +514,8 @@
   function renderRd1(grid) {
     var list = $('plRd1List');
     list.innerHTML = '';
-    var total = grid.error ? 0 : Object.keys(rd1KeysFor(grid, model.rd1)).length;
+    var total = 0;
+    if (!grid.error) { var rk = rd1KeysFor(grid, model.rd1); total = Object.keys(rk).filter(function (k) { return rk[k] === true; }).length; }
     $('plRd1Count').textContent = model.rd1.length ? total + ' day' + (total === 1 ? '' : 's') + ', shared by every plan' : 'None added';
     model.rd1.forEach(function (r, i) {
       var row = document.createElement('div');
@@ -549,7 +574,8 @@
     var s = summarize(grid, model.marks, model.fly, model.base, model.auto, rd1k);
 
     grid.cells.forEach(function (c) {
-      var k = key(c.date), isRd1 = !!rd1k[k], mark = isRd1 ? 'r' : model.marks[k];
+      var k = key(c.date), isFree = rd1k[k] === 'free', isRd1 = rd1k[k] === true || isFree,
+        mark = isFree ? 'h' : (isRd1 ? 'r' : model.marks[k]);
       var b = document.createElement('button');
       b.type = 'button';
       var cls = 'pl-c';
@@ -565,9 +591,9 @@
       var sub = (mon && mk) ? mon + ' ' + mk : (mon || mk);
       b.innerHTML = (c.inMonth ? '' : HATCH) +
         '<span class="pl-tx"><span>' + c.date.getDate() + '</span><small>' + sub + '</small></span>' +
-        (isHoliday(c.date) ? '<span class="pl-hol"></span>' : '');
+        (isAnyHoliday(c.date) ? '<span class="pl-hol"></span>' : '');
       b.setAttribute('aria-label', label(c.date) + (c.inMonth ? '' : ' carry-over') +
-        (!c.editable ? ' not editable' : (isRd1 ? ' RD1 day off, set in the RD1 section' : mark ? ARIA[mark] : ((c.inMonth && s.implied[k]) ? ' work, filled in automatically' : ' unmarked'))));
+        (!c.editable ? ' not editable' : (isFree ? ' holiday inside your RD1 block, a free day off' : isRd1 ? ' RD1 day off, set in the RD1 section' : mark ? ARIA[mark] : ((c.inMonth && s.implied[k]) ? ' work, filled in automatically' : ' unmarked'))));
       if (c.editable && !isRd1) {
         b.addEventListener('click', function () {
           commit(function () {

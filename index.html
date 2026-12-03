@@ -195,6 +195,10 @@
           <button class="pl-btn" id="plDel" type="button">Delete</button>
         </div>
       </div>
+      <div class="pl-controls">
+        <div class="pl-field"><label for="plStart">Bid month starts</label><input type="date" id="plStart"></div>
+        <div class="pl-field"><label for="plEnd">Bid month ends</label><input type="date" id="plEnd"></div>
+      </div>
       <div class="pl-rd1">
         <div class="pl-rd1-h"><b>RD1 days</b> <span id="plRd1Count" class="pl-hint" style="margin:0"></span></div>
         <div id="plRd1List"></div>
@@ -206,10 +210,10 @@
         <div id="plRd1Err" class="pl-err"></div>
       </div>
       <div class="pl-controls">
-        <div class="pl-field"><label for="plStart">Bid month starts</label><input type="date" id="plStart"></div>
-        <div class="pl-field"><label for="plEnd">Bid month ends</label><input type="date" id="plEnd"></div>
-        <div class="pl-field"><label for="plBase">Days off (13 to 31)</label><input type="number" id="plBase" min="13" max="31" step="1"></div>
         <div class="pl-field"><label for="plFly">Fly days (added on top)</label><input type="number" id="plFly" min="0" max="31" step="1"></div>
+        <div class="pl-field"><label for="plBase">Days off (13 to 31)</label><input type="number" id="plBase" min="13" max="31" step="1"></div>
+      </div>
+      <div class="pl-controls">
         <button class="pl-btn" id="plFill" type="button">Fill unmarked as work</button>
         <button class="pl-btn" id="plClear" type="button">Clear</button>
         <button class="pl-btn" id="plUndo" type="button" disabled>Undo</button>
