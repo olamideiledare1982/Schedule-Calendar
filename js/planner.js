@@ -75,13 +75,23 @@
   // autoWork (default true): once the Off days you have marked reach the goal,
   // the unmarked days inside the bid month count as Work. They are not stored as
   // marks, so removing an Off day brings them back to unmarked.
-  function summarize(grid, marks, flyDays, baseDays, autoWork) {
+  // rd1Keys (optional): dates that are pre-assigned RD1 days off. They count as
+  // Off in every plan and cannot be changed from a plan.
+  function summarize(grid, marks, flyDays, baseDays, autoWork, rd1Keys) {
+    rd1Keys = rd1Keys || {};
+    if (Object.keys(rd1Keys).length) {
+      var eff = {};
+      Object.keys(marks).forEach(function (k) { eff[k] = marks[k]; });
+      Object.keys(rd1Keys).forEach(function (k) { eff[k] = 'o'; });
+      marks = eff;
+    }
     var fly = Math.max(0, Math.round(+flyDays || 0));
     var base = clampBase(baseDays === undefined ? BASE_DAYS_OFF : baseDays);
     var goal = base + fly;
-    var off = 0, ho = 0, work = 0, unmarked = 0, inMonthDays = 0;
+    var off = 0, ho = 0, work = 0, unmarked = 0, inMonthDays = 0, rd1 = 0;
     grid.cells.forEach(function (c) {
       if (c.inMonth && marks[key(c.date)] === 'o') off++;
+      if (c.inMonth && rd1Keys[key(c.date)]) rd1++;
     });
     var autoOn = autoWork === undefined ? true : !!autoWork;
     var autoFilled = autoOn && off >= goal;
@@ -119,7 +129,7 @@
         '. The contract minimum is 13 per bid period (UPA 23-D-2-a).');
     }
     return {
-      fly: fly, base: base, goal: goal, off: off, ho: ho, work: work, unmarked: unmarked,
+      fly: fly, base: base, goal: goal, off: off, rd1: rd1, ho: ho, work: work, unmarked: unmarked,
       inMonthDays: inMonthDays, needed: Math.max(0, goal - off), totalWithHo: off + ho,
       longestRun: longest, flaggedRun: flagged, notes: notes, implied: implied, autoFilled: autoFilled
     };
@@ -207,7 +217,23 @@
     } catch (e) { return null; }
   }
 
+  // Dates (editable cells only) covered by RD1 ranges [{from, to}] as 'YYYY-MM-DD'.
+  function rd1KeysFor(grid, ranges) {
+    var out = {};
+    if (!grid || grid.error || !ranges) return out;
+    var rs = ranges.map(function (r) { return { a: parseDate(r.from), b: parseDate(r.to) }; })
+      .filter(function (r) { return !isNaN(r.a) && !isNaN(r.b) && r.b >= r.a; });
+    grid.cells.forEach(function (c) {
+      if (!c.editable) return;
+      for (var i = 0; i < rs.length; i++) {
+        if (c.date >= rs[i].a && c.date <= rs[i].b) { out[key(c.date)] = true; return; }
+      }
+    });
+    return out;
+  }
+
   var PlannerLogic = {
+    rd1KeysFor: rd1KeysFor,
     BUF: BUF, parseDate: parseDate, key: key, label: label, addDays: addDays,
     isHoliday: isHoliday, buildGrid: buildGrid, nextMark: nextMark, summarize: summarize, clampBase: clampBase,
     marksFromDayCodes: marksFromDayCodes, importFillTargets: importFillTargets,
@@ -220,29 +246,75 @@
   // ---------------------------------------------------------------- UI
   if (typeof document === 'undefined') return;
 
-  var STORE_KEY = 'ua-bid-planner-v1';
-  var DEFAULTS = { start: '2026-11-30', end: '2026-12-29', fly: 3, base: 13, auto: true, marks: {} };
-  var model = loadModel();
+  var STORE_V1 = 'ua-bid-planner-v1';
+  var STORE_KEY = 'ua-bid-planner-v2';
+  var DEFAULTS = { start: '2026-11-30', end: '2026-12-29', fly: 3, base: 13, auto: true };
 
-  function loadModel() {
-    try {
-      var raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-      if (raw && typeof raw === 'object') {
-        return {
-          start: typeof raw.start === 'string' ? raw.start : DEFAULTS.start,
-          end: typeof raw.end === 'string' ? raw.end : DEFAULTS.end,
-          fly: isFinite(+raw.fly) ? Math.max(0, Math.round(+raw.fly)) : DEFAULTS.fly,
-          base: clampBase(raw.base === undefined ? DEFAULTS.base : raw.base),
-          auto: raw.auto === undefined ? DEFAULTS.auto : !!raw.auto,
-          marks: raw.marks && typeof raw.marks === 'object' ? raw.marks : {}
-        };
-      }
-    } catch (e) { /* storage unavailable or corrupt: start fresh */ }
-    return { start: DEFAULTS.start, end: DEFAULTS.end, fly: DEFAULTS.fly, base: DEFAULTS.base, auto: DEFAULTS.auto, marks: {} };
+  // state.plans holds every plan; `model` is the open plan's fields plus the
+  // bid month and RD1 ranges, which every plan shares.
+  var state = loadState();
+  var model = {};
+  var undoStacks = {};
+  var undoStack = [];
+  openPlan(state.cur);
+
+  function cleanPlan(p, i) {
+    p = p && typeof p === 'object' ? p : {};
+    return {
+      id: typeof p.id === 'string' ? p.id : 'p' + Date.now().toString(36) + i,
+      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : 'Plan ' + (i + 1),
+      fly: isFinite(+p.fly) ? Math.max(0, Math.round(+p.fly)) : DEFAULTS.fly,
+      base: clampBase(p.base === undefined ? DEFAULTS.base : p.base),
+      auto: p.auto === undefined ? DEFAULTS.auto : !!p.auto,
+      marks: p.marks && typeof p.marks === 'object' ? p.marks : {}
+    };
+  }
+  function cleanRanges(r) {
+    return Array.isArray(r) ? r.filter(function (x) {
+      return x && typeof x.from === 'string' && typeof x.to === 'string';
+    }).map(function (x) { return { from: x.from, to: x.to }; }) : [];
+  }
+  function loadState() {
+    var raw = null;
+    try { raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { raw = null; }
+    if (raw && typeof raw === 'object' && Array.isArray(raw.plans) && raw.plans.length) {
+      var plans = raw.plans.map(cleanPlan);
+      return {
+        start: typeof raw.start === 'string' ? raw.start : DEFAULTS.start,
+        end: typeof raw.end === 'string' ? raw.end : DEFAULTS.end,
+        rd1: cleanRanges(raw.rd1), plans: plans,
+        cur: Math.min(plans.length - 1, Math.max(0, Math.round(+raw.cur) || 0))
+      };
+    }
+    var old = null;
+    try { old = JSON.parse(localStorage.getItem(STORE_V1) || 'null'); } catch (e) { old = null; }
+    old = old && typeof old === 'object' ? old : {};
+    var first = cleanPlan(old, 0);
+    first.name = 'Plan 1';
+    return {
+      start: typeof old.start === 'string' ? old.start : DEFAULTS.start,
+      end: typeof old.end === 'string' ? old.end : DEFAULTS.end,
+      rd1: [], plans: [first], cur: 0
+    };
+  }
+  function openPlan(i) {
+    var p = state.plans[i];
+    state.cur = i;
+    model = { start: state.start, end: state.end, rd1: state.rd1, id: p.id, name: p.name,
+      fly: p.fly, base: p.base, auto: p.auto, marks: p.marks };
+    undoStack = undoStacks[p.id] || (undoStacks[p.id] = []);
+  }
+  function syncOut() {
+    state.start = model.start; state.end = model.end; state.rd1 = model.rd1;
+    state.plans[state.cur] = { id: model.id, name: model.name, fly: model.fly, base: model.base,
+      auto: model.auto, marks: model.marks };
   }
   function saveModel() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(model)); } catch (e) { /* ignore */ }
+    syncOut();
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
   }
+  function newPlanId() { return 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e4); }
+  function rd1Now() { return rd1KeysFor(buildGrid(model.start, model.end), model.rd1); }
 
   var HATCH = '<svg class="pl-hx" viewBox="0 0 48 52" preserveAspectRatio="none" aria-hidden="true">';
   for (var hx = -52; hx <= 48; hx += 8) {
@@ -303,7 +375,6 @@
   }
 
   // Undo: remembers the marks before each change (in memory only).
-  var undoStack = [];
   function commit(mutator) {
     var before = JSON.stringify(model.marks);
     mutator();
@@ -337,6 +408,9 @@
     else impNote = 'Nothing to fill: the schedule you imported here has no data for the unmarked carry-over days.';
     $('plImpNote').textContent = impNote;
 
+    renderPlans(grid);
+    renderRd1(grid);
+
     var bw = grid.error ? null : bidWindows(model.start, model.end, new Date());
     $('plDeadlines').hidden = !bw;
     if (bw) {
@@ -346,16 +420,136 @@
     }
   }
 
+  var cmpChecked = {};
+
+  function planSummary(i, grid) {
+    syncOut();
+    var p = state.plans[i];
+    return summarize(grid, p.marks, p.fly, p.base, p.auto, rd1KeysFor(grid, state.rd1));
+  }
+
+  function renderPlans(grid) {
+    var many = state.plans.length > 1;
+    $('plBar').hidden = !many;
+    $('plCmp').hidden = !many;
+    $('plAddRow').hidden = many;
+    if (!many) return;
+    var sel = $('plSel');
+    sel.innerHTML = '';
+    state.plans.forEach(function (p, i) {
+      var o = document.createElement('option');
+      o.value = i; o.textContent = p.name;
+      if (i === state.cur) o.selected = true;
+      sel.appendChild(o);
+    });
+    $('plCount').textContent = (state.cur + 1) + ' of ' + state.plans.length;
+    var list = $('plCmpList');
+    list.innerHTML = '';
+    state.plans.forEach(function (p) {
+      var lab = document.createElement('label');
+      lab.className = 'pl-cmp-item';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = !!cmpChecked[p.id];
+      cb.addEventListener('change', function () { cmpChecked[p.id] = cb.checked; renderCompare(); });
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(' ' + p.name));
+      list.appendChild(lab);
+    });
+    renderCompare();
+  }
+
+  function renderCompare() {
+    var box = $('plCmpTable');
+    if (buildGrid(state.start, state.end).error) { box.innerHTML = ''; return; }
+    var grid = buildGrid(state.start, state.end);
+    var picked = [];
+    state.plans.forEach(function (p, i) { if (cmpChecked[p.id]) picked.push(i); });
+    if (picked.length < 2) {
+      box.textContent = 'Tick two or more plans to compare them.';
+      return;
+    }
+    var sums = picked.map(function (i) { return planSummary(i, grid); });
+    function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+    var rows = [
+      ['Days off (with RD1)', function (x) { return x.off + ' of ' + x.goal; }],
+      ['RD1', function (x) { return x.rd1; }],
+      ['HO days', function (x) { return x.ho; }],
+      ['Work days', function (x) { return x.work; }],
+      ['Longest work run', function (x) { return x.longestRun; }],
+      ['Over 6 days', function (x) { var n = Object.keys(x.flaggedRun).length; return n ? n + ' days' : 'None'; }]
+    ];
+    var h = '<table class="pl-cmp"><tr><th></th>' + picked.map(function (i) {
+      return '<th>' + esc(state.plans[i].name) + '</th>';
+    }).join('') + '</tr>';
+    rows.forEach(function (r) {
+      h += '<tr><td>' + r[0] + '</td>' + sums.map(function (x) { return '<td>' + esc(r[1](x)) + '</td>'; }).join('') + '</tr>';
+    });
+    box.innerHTML = h + '</table>';
+  }
+
+  function renderRd1(grid) {
+    var list = $('plRd1List');
+    list.innerHTML = '';
+    var total = grid.error ? 0 : Object.keys(rd1KeysFor(grid, model.rd1)).length;
+    $('plRd1Count').textContent = model.rd1.length ? total + ' day' + (total === 1 ? '' : 's') + ', shared by every plan' : 'None added';
+    model.rd1.forEach(function (r, i) {
+      var row = document.createElement('div');
+      row.className = 'pl-rd1-row';
+      var a = parseDate(r.from), b = parseDate(r.to);
+      var t = document.createElement('span');
+      t.textContent = (isNaN(a) || isNaN(b)) ? 'Invalid range' : label(a) + ' to ' + label(b);
+      var x = document.createElement('button');
+      x.type = 'button'; x.className = 'pl-btn'; x.textContent = 'Remove';
+      x.setAttribute('aria-label', 'Remove RD1 range ' + t.textContent);
+      x.addEventListener('click', function () { model.rd1.splice(i, 1); saveModel(); render(); });
+      row.appendChild(t); row.appendChild(x);
+      list.appendChild(row);
+    });
+  }
+
+  function switchPlan(i) {
+    if (i === state.cur || i < 0 || i >= state.plans.length) return;
+    saveModel();
+    openPlan(i);
+    saveModel();
+    syncInputs();
+    render();
+  }
+  function addPlan(copy) {
+    saveModel();
+    var n = state.plans.length + 1, p;
+    if (copy) {
+      var src = state.plans[state.cur];
+      p = cleanPlan(JSON.parse(JSON.stringify(src)), n - 1);
+      p.name = (src.name + ' copy').slice(0, 40);
+    } else {
+      p = cleanPlan({}, n - 1);
+      p.name = 'Plan ' + n;
+    }
+    p.id = newPlanId();
+    state.plans.push(p);
+    openPlan(state.plans.length - 1);
+    saveModel();
+    syncInputs();
+    render();
+  }
+  function syncInputs() {
+    $('plFly').value = model.fly;
+    $('plBase').value = model.base;
+    $('plAuto').checked = model.auto;
+  }
+
   function render() {
     var grid = buildGrid(model.start, model.end);
     var gridEl = $('plGrid');
     gridEl.innerHTML = '';
     $('plErr').textContent = grid.error || '';
     if (grid.error) { $('plPeriod').textContent = ''; renderExtras(grid); return; }
-    var s = summarize(grid, model.marks, model.fly, model.base, model.auto);
+    var rd1k = rd1KeysFor(grid, model.rd1);
+    var s = summarize(grid, model.marks, model.fly, model.base, model.auto, rd1k);
 
     grid.cells.forEach(function (c) {
-      var k = key(c.date), mark = model.marks[k];
+      var k = key(c.date), isRd1 = !!rd1k[k], mark = isRd1 ? 'r' : model.marks[k];
       var b = document.createElement('button');
       b.type = 'button';
       var cls = 'pl-c';
@@ -367,14 +561,14 @@
       b.className = cls;
       var isStart = c.date.getTime() === grid.start.getTime();
       var mon = (c.date.getDate() === 1 || isStart) ? MN[c.date.getMonth()] : '';
-      var mk = (c.editable && mark) ? LABEL[mark] : ((c.inMonth && s.implied[k]) ? 'Work' : '');
+      var mk = (c.editable && mark) ? (mark === 'r' ? 'RD1' : LABEL[mark]) : ((c.inMonth && s.implied[k]) ? 'Work' : '');
       var sub = (mon && mk) ? mon + ' ' + mk : (mon || mk);
       b.innerHTML = (c.inMonth ? '' : HATCH) +
         '<span class="pl-tx"><span>' + c.date.getDate() + '</span><small>' + sub + '</small></span>' +
         (isHoliday(c.date) ? '<span class="pl-hol"></span>' : '');
       b.setAttribute('aria-label', label(c.date) + (c.inMonth ? '' : ' carry-over') +
-        (!c.editable ? ' not editable' : (mark ? ARIA[mark] : ((c.inMonth && s.implied[k]) ? ' work, filled in automatically' : ' unmarked'))));
-      if (c.editable) {
+        (!c.editable ? ' not editable' : (isRd1 ? ' RD1 day off, set in the RD1 section' : mark ? ARIA[mark] : ((c.inMonth && s.implied[k]) ? ' work, filled in automatically' : ' unmarked'))));
+      if (c.editable && !isRd1) {
         b.addEventListener('click', function () {
           commit(function () {
             var n = nextMark(model.marks[k], c, !!(c.inMonth && s.implied[k]));
@@ -390,6 +584,7 @@
     $('plGoalLabel').textContent = 'Goal (' + s.base + ' + ' + s.fly + ' fly)';
     $('plGoal').textContent = s.goal;
     $('plOff').textContent = s.off;
+    $('plRd1').textContent = s.rd1;
     $('plNeed').textContent = s.needed;
     $('plHo').textContent = s.ho;
     $('plTot').textContent = s.totalWithHo;
@@ -427,7 +622,8 @@
     });
     $('plFill').addEventListener('click', function () {
       commit(function () {
-        periodCells().forEach(function (c) { if (!model.marks[key(c.date)]) model.marks[key(c.date)] = 'w'; });
+        var rk = rd1Now();
+        periodCells().forEach(function (c) { var k = key(c.date); if (!model.marks[k] && !rk[k]) model.marks[k] = 'w'; });
       });
     });
     $('plClear').addEventListener('click', function () {
@@ -450,6 +646,33 @@
           model.marks[key(c.date)] = imp.days[key(c.date)];
         });
       });
+    });
+    $('plSel').addEventListener('change', function () { switchPlan(+$('plSel').value); });
+    $('plAdd').addEventListener('click', function () { addPlan(false); });
+    $('plAdd2').addEventListener('click', function () { addPlan(false); });
+    $('plDup').addEventListener('click', function () { addPlan(true); });
+    $('plDup2').addEventListener('click', function () { addPlan(true); });
+    $('plRename').addEventListener('click', function () {
+      var n = window.prompt('Plan name', model.name);
+      if (n && n.trim()) { model.name = n.trim().slice(0, 40); saveModel(); render(); }
+    });
+    $('plDel').addEventListener('click', function () {
+      if (state.plans.length < 2) return;
+      if (!window.confirm('Delete "' + model.name + '"? This cannot be undone.')) return;
+      saveModel();
+      var gone = state.plans.splice(state.cur, 1)[0];
+      delete undoStacks[gone.id]; delete cmpChecked[gone.id];
+      openPlan(Math.max(0, state.cur - (state.cur >= state.plans.length ? 1 : 0)));
+      saveModel(); syncInputs(); render();
+    });
+    $('plRd1Add').addEventListener('click', function () {
+      var f = $('plRd1From').value, t = $('plRd1To').value;
+      if (!f || !t) { $('plRd1Err').textContent = 'Enter both dates.'; return; }
+      if (t < f) { $('plRd1Err').textContent = 'The end date is before the start date.'; return; }
+      $('plRd1Err').textContent = '';
+      model.rd1.push({ from: f, to: t });
+      $('plRd1From').value = ''; $('plRd1To').value = '';
+      saveModel(); render();
     });
     $('plUndo').addEventListener('click', function () {
       if (!undoStack.length) return;
@@ -475,9 +698,9 @@
           if (name === 'planner' && $('plGrid') && $('plGrid').children.length) render();
     }
     tabs.forEach(function (t) { t.addEventListener('click', function () { show(t.getAttribute('data-tab')); }); });
-    var last = 'importer';
-    try { last = localStorage.getItem('ua-last-tab') || 'importer'; } catch (e) { /* ignore */ }
-    show(last === 'planner' ? 'planner' : 'importer');
+    var last = 'planner';
+    try { last = localStorage.getItem('ua-last-tab') || 'planner'; } catch (e) { /* ignore */ }
+    show(last === 'importer' ? 'importer' : 'planner');
   }
 
   initTabs();

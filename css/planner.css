@@ -4,6 +4,7 @@
   --pl-work-bg: #fdecea;  --pl-work-fg: #a32218;  --pl-work-line: #d9534a;
   --pl-off-bg: #e4f7ea;   --pl-off-fg: #1a7a3d;   --pl-off-line: #3fae67;
   --pl-ho-bg: #fff4e5;    --pl-ho-fg: #8a5a00;    --pl-ho-line: #e0a030;
+  --pl-rd1-bg: #e3eefc;   --pl-rd1-fg: #1a4f9c;   --pl-rd1-line: #4a8be0;
   --pl-surface: #ffffff;  --pl-line: #b9c3d1;     --pl-dot: #e0a030;
 }
 @media (prefers-color-scheme: dark) {
@@ -11,6 +12,7 @@
     --pl-work-bg: #4a1f1c;  --pl-work-fg: #ff9d94;  --pl-work-line: #d9534a;
     --pl-off-bg: #17382a;   --pl-off-fg: #7fe0a3;   --pl-off-line: #3fae67;
     --pl-ho-bg: #3a2e10;    --pl-ho-fg: #f0c060;    --pl-ho-line: #e0a030;
+    --pl-rd1-bg: #1b2f4d;   --pl-rd1-fg: #9cc4ff;   --pl-rd1-line: #4a8be0;
     --pl-surface: #1a2130;  --pl-line: #46546b;     --pl-dot: #f0c060;
   }
 }
@@ -97,3 +99,18 @@
 .pl-check input { width: auto; margin: 0; }
 .pl-c.w.auto { border-style: dashed; opacity: 0.8; }
 .pl-swatch.auto { background: var(--pl-work-bg); border: 1px dashed var(--pl-work-line); }
+
+.pl-c.r { background: var(--pl-rd1-bg); color: var(--pl-rd1-fg); border-color: var(--pl-rd1-line); cursor: default; font-weight: 600; }
+.pl-c.out.r .pl-tx { background: var(--pl-rd1-bg); }
+.pl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.pl-bar select { flex: 1; min-width: 140px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 0.95rem; }
+.pl-bar-l { font-size: 0.85rem; font-weight: 600; }
+.pl-rd1 { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; }
+.pl-rd1-h { margin: 0 0 4px; font-size: 0.9rem; }
+.pl-rd1-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 0.9rem; }
+.pl-cmpbox { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin: 10px 0; }
+.pl-cmp-item { display: inline-block; margin: 2px 12px 2px 0; font-size: 0.9rem; }
+table.pl-cmp { width: 100%; border-collapse: collapse; font-size: 0.82rem; margin-top: 6px; }
+.pl-cmp th, .pl-cmp td { padding: 5px 4px; text-align: center; border-bottom: 1px solid var(--border); }
+.pl-cmp th:first-child, .pl-cmp td:first-child { text-align: left; color: var(--muted); }
+.pl-bar[hidden], .pl-cmpbox[hidden], #plAddRow[hidden] { display: none; }
