@@ -229,8 +229,15 @@
       </div>
       <label class="pl-check"><input type="checkbox" id="plAuto"> Fill the rest as Work once my days off are met</label>
       <div id="plErr" class="pl-err"></div>
-      <div id="plPeriod" class="pl-period"></div>
-      <p class="pl-hint">Tap a day to cycle: Work, Off, HO, then unmarked. The 5 days before and after (diagonal lines) cycle Work, Off, then unmarked, with HO added on holiday dates. They are not counted in the totals.</p>
+      <div class="pl-period-row">
+        <div id="plPeriod" class="pl-period"></div>
+        <button class="pl-info-btn" id="plInfoBtn" type="button" aria-expanded="false" aria-controls="plInfo" aria-label="How the calendar works">i</button>
+      </div>
+      <div id="plInfo" class="pl-info" hidden>
+        <p>Tap a day to cycle: Work, Off, HO, then unmarked.</p>
+        <p>The 5 days before and after the bid month (diagonal lines) cycle Work, Off, then unmarked, with HO added on holiday dates. They are not counted in the totals.</p>
+        <p>RD1 days come from the RD1 ranges in Setup and are locked here. A holiday inside an RD1 range is a free day off and does not use up an RD1.</p>
+      </div>
       <div id="plHead" class="pl-grid"></div>
       <div id="plGrid" class="pl-grid" style="margin-top:4px"></div>
       <div class="pl-legend">

@@ -119,3 +119,11 @@ table.pl-cmp { width: 100%; border-collapse: collapse; font-size: 0.82rem; margi
 .pl-setup { border: 1px solid var(--border); border-radius: 10px; padding: 0 10px 8px; margin: 0 0 10px; }
 .pl-setup > summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; padding: 10px 0; }
 .pl-setup[open] > summary { margin-bottom: 4px; }
+
+.pl-period-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 0 0 6px; }
+.pl-period-row .pl-period { margin: 0; flex: 1; }
+.pl-info-btn { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: transparent; color: var(--muted); font: italic 700 0.9rem Georgia, serif; line-height: 1; }
+.pl-info-btn[aria-expanded=true] { background: var(--blue); color: #fff; border-color: var(--blue); }
+.pl-info { font-size: 0.82rem; color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 4px 10px; margin: 0 0 8px; }
+.pl-info p { margin: 6px 0; }
+.pl-info[hidden] { display: none; }

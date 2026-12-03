@@ -679,6 +679,11 @@
     $('plSetup').addEventListener('toggle', function () {
       try { localStorage.setItem('ua-planner-setup-open', $('plSetup').open ? '1' : '0'); } catch (e) { /* ignore */ }
     });
+    $('plInfoBtn').addEventListener('click', function () {
+      var open = $('plInfo').hidden;
+      $('plInfo').hidden = !open;
+      $('plInfoBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
     $('plSel').addEventListener('change', function () { switchPlan(+$('plSel').value); });
     $('plAdd').addEventListener('click', function () { addPlan(false); });
     $('plAdd2').addEventListener('click', function () { addPlan(false); });
