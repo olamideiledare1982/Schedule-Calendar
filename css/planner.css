@@ -138,3 +138,8 @@ table.pl-cmp { width: 100%; border-collapse: collapse; font-size: 0.82rem; margi
 details.pl-cmpbox[hidden] { display: none; }
 
 .pl-c.diff { outline: 2px dashed var(--blue); outline-offset: -3px; }
+
+.upd-banner { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 50; display: flex; align-items: center; gap: 10px; background: var(--blue); color: #fff; border-radius: 12px; padding: 10px 12px; font-size: 0.9rem; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+.upd-banner span { flex: 1; }
+.upd-banner button { width: auto; padding: 6px 12px; font-size: 0.85rem; font-weight: 600; background: #fff; color: var(--blue); border: none; border-radius: 8px; }
+.upd-banner .upd-x { background: transparent; color: #fff; padding: 4px 8px; font-size: 1.1rem; }

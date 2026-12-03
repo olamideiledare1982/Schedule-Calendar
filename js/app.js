@@ -412,6 +412,41 @@ if (navigator.storage && navigator.storage.persist) {
   el.persistBadge.className = 'badge warn';
 }
 
+// A new version installs in the background and takes over by itself; this banner
+// tells the person it is ready so they can reload into it. It does not appear on
+// the very first visit (no earlier version was running).
+function showUpdateBanner() {
+  if (document.getElementById('updBanner')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updBanner';
+  bar.className = 'upd-banner';
+  bar.setAttribute('role', 'status');
+  const msg = document.createElement('span');
+  msg.textContent = 'New version available.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = 'Reload';
+  btn.addEventListener('click', () => location.reload());
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'upd-x';
+  close.setAttribute('aria-label', 'Dismiss');
+  close.textContent = '\u00d7';
+  close.addEventListener('click', () => bar.remove());
+  bar.append(msg, btn, close);
+  document.body.appendChild(bar);
+}
+
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW registration failed', e));
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) showUpdateBanner();
+  });
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    const check = () => { reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') check();
+    });
+    check();
+  }).catch((e) => console.warn('SW registration failed', e));
 }

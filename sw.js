@@ -5,7 +5,7 @@
 // manifest's display:standalone and index.html's navigator.storage.persist()
 // call — Safari only exempts installed, persistently-stored PWAs from the
 // 7-day Intelligent Tracking Prevention data cap.
-const CACHE_NAME = 'ua-schedule-importer-v13';
+const CACHE_NAME = 'ua-schedule-importer-v14';
 const APP_SHELL = [
   './',
   './index.html',
@@ -23,7 +23,14 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+    // cache: 'reload' skips the browser's own HTTP cache, which GitHub Pages lets
+    // hold files for 10 minutes, so an update never installs a stale copy.
+    caches.open(CACHE_NAME).then((cache) => Promise.all(APP_SHELL.map((url) =>
+      fetch(new Request(url, { cache: 'reload' })).then((res) => {
+        if (!res.ok) throw new Error('Failed to fetch ' + url);
+        return cache.put(url, res);
+      })
+    ))).then(() => self.skipWaiting())
   );
 });
 
