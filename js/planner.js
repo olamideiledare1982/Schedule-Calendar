@@ -569,7 +569,7 @@
     var gridEl = $('plGrid');
     gridEl.innerHTML = '';
     $('plErr').textContent = grid.error || '';
-    if (grid.error) { $('plPeriod').textContent = ''; renderExtras(grid); return; }
+    if (grid.error) { $('plPeriod').textContent = ''; $('plSetupSum').textContent = 'Setup'; renderExtras(grid); return; }
     var rd1k = rd1KeysFor(grid, model.rd1);
     var s = summarize(grid, model.marks, model.fly, model.base, model.auto, rd1k);
 
@@ -611,6 +611,8 @@
     $('plGoal').textContent = s.goal;
     $('plOff').textContent = s.off;
     $('plRd1').textContent = s.rd1;
+    $('plSetupSum').textContent = 'Setup: ' + label(grid.start) + ' to ' + label(grid.end) +
+      ' \u00b7 RD1 ' + s.rd1 + ' \u00b7 ' + s.fly + ' fly + ' + s.base + ' days off';
     $('plNeed').textContent = s.needed;
     $('plHo').textContent = s.ho;
     $('plTot').textContent = s.totalWithHo;
@@ -673,6 +675,10 @@
         });
       });
     });
+    try { if (localStorage.getItem('ua-planner-setup-open') === '0') $('plSetup').open = false; } catch (e) { /* ignore */ }
+    $('plSetup').addEventListener('toggle', function () {
+      try { localStorage.setItem('ua-planner-setup-open', $('plSetup').open ? '1' : '0'); } catch (e) { /* ignore */ }
+    });
     $('plSel').addEventListener('change', function () { switchPlan(+$('plSel').value); });
     $('plAdd').addEventListener('click', function () { addPlan(false); });
     $('plAdd2').addEventListener('click', function () { addPlan(false); });
@@ -696,8 +702,9 @@
       if (!f || !t) { $('plRd1Err').textContent = 'Enter both dates.'; return; }
       if (t < f) { $('plRd1Err').textContent = 'The end date is before the start date.'; return; }
       $('plRd1Err').textContent = '';
+      var dup = model.rd1.some(function (r) { return r.from === f && r.to === t; });
+      if (dup) { $('plRd1Err').textContent = 'That range is already added.'; return; }
       model.rd1.push({ from: f, to: t });
-      $('plRd1From').value = ''; $('plRd1To').value = '';
       saveModel(); render();
     });
     $('plUndo').addEventListener('click', function () {

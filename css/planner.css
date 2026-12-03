@@ -100,8 +100,9 @@
 .pl-c.w.auto { border-style: dashed; opacity: 0.8; }
 .pl-swatch.auto { background: var(--pl-work-bg); border: 1px dashed var(--pl-work-line); }
 
-.pl-c.r { background: var(--pl-rd1-bg); color: var(--pl-rd1-fg); border-color: var(--pl-rd1-line); cursor: default; font-weight: 600; }
-.pl-c.out.r .pl-tx { background: var(--pl-rd1-bg); }
+.pl-c.r { background: var(--pl-off-bg); color: var(--pl-off-fg); border-color: var(--pl-off-line); cursor: default; font-weight: 700; }
+.pl-c.r small { color: var(--pl-off-fg); }
+.pl-c.out.r .pl-tx { background: var(--pl-off-bg); }
 .pl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
 .pl-bar select { flex: 1; min-width: 140px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 0.95rem; }
 .pl-bar-l { font-size: 0.85rem; font-weight: 600; }
@@ -114,3 +115,7 @@ table.pl-cmp { width: 100%; border-collapse: collapse; font-size: 0.82rem; margi
 .pl-cmp th, .pl-cmp td { padding: 5px 4px; text-align: center; border-bottom: 1px solid var(--border); }
 .pl-cmp th:first-child, .pl-cmp td:first-child { text-align: left; color: var(--muted); }
 .pl-bar[hidden], .pl-cmpbox[hidden], #plAddRow[hidden] { display: none; }
+
+.pl-setup { border: 1px solid var(--border); border-radius: 10px; padding: 0 10px 8px; margin: 0 0 10px; }
+.pl-setup > summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; padding: 10px 0; }
+.pl-setup[open] > summary { margin-bottom: 4px; }
